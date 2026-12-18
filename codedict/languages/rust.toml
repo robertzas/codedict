@@ -1,0 +1,49 @@
+# Rust: methods live in `impl` blocks outside their type, so the impl's type is the owner.
+name = "rust"
+grammar = "rust"
+extensions = [".rs"]
+module_from_path = false
+
+[kinds]
+mod_item = "namespace"
+struct_item = "struct"
+union_item = "struct"
+enum_item = "enum"
+trait_item = "interface"
+type_item = "type"
+associated_type = "type"
+function_item = "function"
+function_signature_item = "function"
+macro_definition = "macro"
+
+[calls]
+call_expression = "function"
+struct_expression = "name"
+macro_invocation = "macro"
+
+[imports]
+nodes = ["use_declaration"]
+
+# Attributes (and doc comments) sit in an `attributes` wrapper child of the item.
+[decorators]
+nodes = ["attribute_item"]
+containers = ["attributes"]
+
+[docs]
+style = "comments"
+
+[strings]
+nodes = ["string_literal", "raw_string_literal", "byte_string_literal", "c_string_literal"]
+
+# Typed variable or constructed with `Type::new()` / `Type { .. }` / `Type(..)`, so
+# `srv.start()` links to Server. Handles `&'a mut`, `&dyn Trait`, `impl Trait`,
+# `Box<Server>` (declared) and `&Server::new()` / `Box::new(Server::new())` (constructed).
+# Groups: var, type. The wrapper pattern comes last so it overwrites the outer type.
+[types]
+patterns = ["\\b(?P<var>[a-z_]\\w*)\\s*:\\s*(?:&\\s*(?:'\\w+\\s+)?(?:mut\\s+)?|(?:Box|Arc|Rc|Pin)<\\s*)?(?:dyn\\s+|impl\\s+)?(?:\\w+::)*(?P<type>[A-Z]\\w*)",
+            '\b(?P<var>[a-z_]\w*)\s*=\s*&?\s*(?:mut\s+)?(?:\w+::)*(?P<type>[A-Z]\w*)(?:::|\s*\{|\s*\()',
+            '\b(?P<var>[a-z_]\w*)\s*=\s*&?\s*(?:(?:Box|Arc|Rc|Pin|Mutex|RwLock)::new\s*\(\s*(?:\w+::)*(?P<type>[A-Z]\w*))']
+
+# `impl Server { fn start(&self) }` is named Server.start; the impl's `type` field is the owner.
+[methods]
+receiver_field = "type"

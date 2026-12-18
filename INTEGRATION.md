@@ -124,7 +124,7 @@ context = search_text(connect(root), "where is the discount calculated?", root=r
 
 ## 5. Languages
 
-Python, JavaScript, TypeScript/TSX, C#, Java, Go, SQL and Razor work out of the box. For another language, copy a `.toml` from `codedict/languages/` to the project's `.codedict/languages/` and adjust:
+Python, JavaScript, TypeScript/TSX, C#, Java, Go, Rust, SQL and Razor work out of the box. For another language, copy a `.toml` from `codedict/languages/` to the project's `.codedict/languages/` and adjust:
 
 - `[kinds]`: which grammar nodes are classes, functions and methods. Grammars come from `tree-sitter-language-pack`, which has more than 160 languages.
 - `[calls]`: which node is a call.

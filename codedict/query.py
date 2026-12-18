@@ -12,12 +12,12 @@ ABBR = {"namespace": "ns", "class": "cls", "interface": "ifc", "struct": "struct
 MAP_HIDDEN = {"property"}
 ENTRY_FILES = {"main.py", "__main__.py", "app.py", "manage.py", "wsgi.py", "asgi.py", "program.cs",
                "startup.cs", "main.go", "index.ts", "index.js", "server.ts", "server.js", "main.ts",
-               "app.ts", "app.js", "main.java", "application.java"}
+               "app.ts", "app.js", "main.java", "application.java", "main.rs", "lib.rs", "build.rs"}
 
 
 TEST_RE = re.compile(
     r"(^|/)(tests?|specs?|__tests__|testing|e2e)(/|$)|(^|/)test_[^/]*$|_tests?\.\w+$|\.(spec|test)\.\w+$"
-    r"|[.\-_](unit|integration|functional)?tests?(/|$)", re.I)
+    r"|[.\-_](unit|integration|functional)?tests?(/|$)|(^|/)tests?\.\w+$", re.I)
 
 
 def is_test_path(path: str) -> bool:
@@ -306,6 +306,7 @@ def _code_text(root, r) -> str:
 
 
 _npm_cache = {}
+_cargo_bin_cache = {}
 # Code in one language that starts a program in another: the target file closes the flow across languages.
 _RUNNERS = [(re.compile(r"\b(?:python3?|py)\s+-m\s+([\w.]+)"), "module"),
             (re.compile(r"\bgo run\s+([\w./-]+)"), "path"),
@@ -315,7 +316,7 @@ _RUNNERS = [(re.compile(r"\b(?:python3?|py)\s+-m\s+([\w.]+)"), "module"),
 
 def _bridges(root, code: str) -> str:
     """'npm run report -- x' -> 'npm run report = scripts/report.ts'; also `python -m`, `go run`, `dotnet run`,
-    `node x.js`. Only targets that exist in the project are listed."""
+    `cargo run`, `node x.js`. Only targets that exist in the project are listed."""
     # ponytail: no Makefile/justfile targets yet; add a runner row when a project needs one
     if root not in _npm_cache:
         try:
@@ -334,6 +335,45 @@ def _bridges(root, code: str) -> str:
             hit = next((p for p in paths if (root / p).exists()), None)
             if hit:
                 found.append(f"{m.group(0)} = {hit.lstrip('./')}")
+    for m in re.finditer(r"\bcargo\s+run\b([^\n;\"']*)", code):
+        seg = re.split(r"\s--(?:\s|$)", m.group(1), maxsplit=1)[0].strip()  # args before `--` separator
+        display = "cargo run" + (f" {seg}" if seg else "")
+        bin_m = re.search(r"--bin(?:=|\s+)([\w-]+)", seg)
+        pkg_m = re.search(r"(?:^|\s)(?:-p|--package)(?:=|\s+)([\w-]+)", seg)
+        man_m = re.search(r"--manifest-path(?:=|\s+)([\w./\\-]+)", seg)
+        bin_name = bin_m.group(1) if bin_m else None
+        prefixes = []
+        if man_m:  # --manifest-path crates/tool/Cargo.toml -> crates/tool/src/...
+            man_dir = man_m.group(1).replace("\\", "/").rsplit("/", 1)[0].lstrip("./") \
+                if "/" in man_m.group(1) or "\\" in man_m.group(1) else ""
+            if man_dir not in ("", "."):
+                prefixes.append(man_dir)
+        if pkg_m and not man_m:
+            pkg = pkg_m.group(1)
+            prefixes += [f"crates/{pkg}", pkg]
+        prefixes.append("")
+        hit = None
+        for pre in prefixes:
+            stem = f"{pre}/" if pre else ""
+            cands = [f"{stem}src/bin/{bin_name}.rs"] if bin_name else [f"{stem}src/main.rs"]
+            if bin_name and pre and (bin_name == pkg_m.group(1) if pkg_m else bin_name == pre.rsplit("/", 1)[-1]):
+                cands.append(f"{stem}src/main.rs")  # the package's own binary is named after the package
+            hit = next((p for p in cands if (root / p).exists()), None)
+            if hit:
+                break
+        if not hit and bin_name:  # workspace member not named above: crates/<any>/src/bin/<bin>.rs
+            key = (str(root), bin_name)
+            if key not in _cargo_bin_cache:
+                found_bin = None
+                for pat in (f"crates/*/src/bin/{bin_name}.rs", f"*/src/bin/{bin_name}.rs"):
+                    hits = sorted(root.glob(pat))
+                    if hits:
+                        found_bin = hits[0].relative_to(root).as_posix()
+                        break
+                _cargo_bin_cache[key] = found_bin
+            hit = _cargo_bin_cache[key]
+        if hit:
+            found.append(f"{display} = {hit}")
     return ", ".join(dict.fromkeys(found))
 
 
@@ -377,8 +417,9 @@ def _search_text(con, query, limit, detail, root, code_lines) -> str:
     return "\n".join(out)
 
 
-# `private static readonly string X =` (C#/Java/TS), `const X =` / `var X =` (JS/Go), `X = ` / `X: int =` (Python, top level).
-_CONST_DECL = (r"^\s*(?:(?:public|private|internal|protected|static|readonly|const|export|final|var|let)\s+)+"
+# `private static readonly string X =` (C#/Java/TS), `const X =` / `var X =` (JS/Go), `X = ` / `X: int =` (Python, top level),
+# `pub const X:` / `pub(crate) static X:` (Rust).
+_CONST_DECL = (r"^\s*(?:(?:public|private|internal|protected|pub(?:\([^)]*\))?|static|readonly|const|export|final|var|let)\s+)+"
                r"[\w<>\[\],.? ]*?\b{0}\s*[:=]|^{0}\s*(?::[^=]*)?=(?!=)")
 
 

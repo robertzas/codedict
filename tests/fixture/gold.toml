@@ -22,9 +22,21 @@ dst = "usp_SaveOrder"
 src = "usp_SaveOrder"
 dst = "usp_RecalcTotal"
 
+[[search]]
+query = "tcp server"
+expect = "Server"
+
+[[calls]]
+src = "run_server"
+dst = "Server.start"
+
 [[routes]]
 method = "GET"
 path = "/api/Orders/{id}"
+
+[[routes]]
+method = "GET"
+path = "/servers/{id}"
 
 [[symbols]]
 name = "OrderRepo.get"

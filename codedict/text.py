@@ -12,7 +12,7 @@ STOPWORDS = {
     "remove", "list", "item", "items", "data", "value", "values", "type", "types", "name", "id",
     "obj", "object", "str", "int", "bool", "dict", "args", "kwargs", "src", "lib", "app", "core",
     "de", "do", "da", "dos", "das", "e", "o", "os", "as", "para", "com", "em", "no", "na", "por",
-    "py", "cs", "ts", "js", "tsx", "jsx", "java", "go", "sql", "dto", "model", "models", "service",
+    "py", "cs", "ts", "js", "tsx", "jsx", "java", "go", "rs", "rust", "sql", "dto", "model", "models", "service",
     "services", "controller", "controllers", "interface", "class", "async", "dbo",
 }
 

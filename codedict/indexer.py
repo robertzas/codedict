@@ -145,7 +145,7 @@ def _count_refs(con):
     updates = []
     for sid, name, fid in con.execute(
             "SELECT id, name, file_id FROM symbols WHERE kind IN "
-            "('class','interface','struct','record','enum','type','function','method')"):
+            "('class','interface','struct','record','enum','type','function','method','macro')"):
         short = name.split(".")[-1]
         n = len(files_by_name.get(short, set()) - {fid})
         updates.append((n, sid))

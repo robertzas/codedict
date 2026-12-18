@@ -1,4 +1,5 @@
 """Link call names to symbols with graded confidence (no type checker, no AI)."""
+import json
 import re
 from collections import defaultdict
 
@@ -6,10 +7,10 @@ from .config import load_languages
 from .text import split_identifier
 
 FAMILY = {"python": "py", "csharp": "net", "razor": "net", "javascript": "js", "typescript": "js",
-          "tsx": "js", "java": "jvm", "go": "go", "sql": "sql"}
+          "tsx": "js", "java": "jvm", "go": "go", "rust": "rs", "sql": "sql"}
 SELF_LIKE = ("self", "this", "base", "super", "cls")
 CALLABLE_KINDS = {"function", "method", "constructor", "class", "struct", "record", "interface",
-                  "type", "enum", "procedure", "view", "table"}
+                  "type", "enum", "procedure", "view", "table", "macro"}
 AMBIGUOUS_LIMIT = 25
 # Very generic member names: when the receiver does not look like the owner, assume external.
 COMMON_NAMES = {
@@ -23,7 +24,7 @@ COMMON_NAMES = {
 
 
 CLASS_KINDS = {"class", "struct", "record", "interface"}
-TYPED = {"net", "jvm", "py", "js", "go"}  # families with classes/structs and typed receivers
+TYPED = {"net", "jvm", "py", "js", "go", "rs"}  # families with classes/structs and typed receivers
 IMPLICIT_THIS = {"net", "jvm"}  # a bare `Foo()` may call an own method only in C#/Java
 
 
@@ -40,8 +41,8 @@ def _bases(signature: str) -> list[str]:
     m = re.search(r"(?::|\bextends\b)\s*(.+?)(?:\bwhere\b|\{|$)", sig)
     if not m:
         return []
-    names = re.split(r",|\bimplements\b", m.group(1))
-    return [n.strip().split(".")[-1] for n in names if n.strip()]
+    names = re.split(r",|\+|\bimplements\b", m.group(1))  # '+' separates Rust trait supertraits
+    return [re.split(r"::|\.", n.strip())[-1] for n in names if n.strip()]  # std::fmt::Debug -> Debug
 
 
 def _var_types(text: str, patterns) -> dict[str, str]:
@@ -98,13 +99,23 @@ def resolve_calls(con, root=None) -> dict:
             continue
         if s["kind"] in CLASS_KINDS or s["kind"] == "type":
             class_by_short[s["name"].split(".")[-1]].add(s["qualified"])
-        elif s["kind"] == "method" and s["parent_id"] is None and s["lang"] in outside:
-            # method declared outside its type (Go): Owner from `module.Owner.Method`, like a partial class part
+        elif s["kind"] == "method" and s["lang"] in outside:
+            # method declared outside its type (Go receiver, Rust impl block, possibly inside a `mod`):
+            # Owner from `...Owner.Method`, like a partial class part
             owner = s["qualified"].rsplit(".", 1)[0]
             class_by_short[owner.rsplit(".", 1)[-1]].add(owner)
     for r in con.execute("SELECT qualified, signature, kind FROM symbols WHERE signature IS NOT NULL"):
         if r["kind"] in CLASS_KINDS:
             bases[r["qualified"]].update(_bases(r["signature"]))
+    for r in con.execute("SELECT meta FROM files WHERE lang = 'rust' AND meta IS NOT NULL"):
+        try:
+            meta = json.loads(r["meta"])
+        except ValueError:
+            continue
+        for trait, owner in meta.get("rust_trait_impls", []):
+            # `impl Worker for Server` acts like `class Server : Worker` for method lookup.
+            for qualified in class_by_short.get(owner, ()):
+                bases[qualified].add(trait)
     family_cache = {}
 
     def family(qual):
@@ -129,7 +140,7 @@ def resolve_calls(con, root=None) -> dict:
             p = syms[p]["parent_id"]
         if p in syms:
             return syms[p]["qualified"]
-        if syms[sid]["kind"] == "method" and syms[sid]["parent_id"] is None and syms[sid]["lang"] in outside:
+        if syms[sid]["kind"] == "method" and syms[sid]["lang"] in outside:
             return syms[sid]["qualified"].rsplit(".", 1)[0]
         return None
 
