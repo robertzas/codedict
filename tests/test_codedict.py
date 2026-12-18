@@ -216,7 +216,8 @@ def test_rust_edge_cases(tmp_path, capsys):
         "    Router::new()\n"
         "        .nest(\"/api\", Router::new().route(\"/items/{id}\", get(get_item)))\n"
         "        .route(\"/items\", on(MethodFilter::GET | MethodFilter::POST, list_items))\n"
-        "        .route(\"/health\", get(move || async { \"ok\".into_response() }));\n"
+        "        .route(\"/health\", get(move || async { \"ok\".into_response() }))\n"
+        "        .route(\"/service\", get_service(list_items));\n"
         "}\n"
         "#[get(r\"/raw\")]\n"
         "fn raw() {}\n"
@@ -233,6 +234,7 @@ def test_rust_edge_cases(tmp_path, capsys):
         "/// Macro doc.\n"
         "#[macro_export]\n"
         "macro_rules! make { () => {}; }\n"
+        "macro_rules! hidden { () => {}; }\n"
         "#[doc = \"Function doc.\"]\n"
         "pub fn documented() {}\n"
         "/// Uses `https://<host>` and Vec<String>.\n"
@@ -254,7 +256,7 @@ def test_rust_edge_cases(tmp_path, capsys):
     assert "run_chain" in callers_text(con, "announce") and "[high]" in callers_text(con, "announce")
     assert "use_color" in callers_text(con, "Paint.paint")  # enum + empty trait impl default method
     routes = routes_text(con)
-    for route in ("/api/items/{id}", "/items", "/health", "/raw", "/both", "/trace"):
+    for route in ("/api/items/{id}", "/items", "/health", "/service", "/raw", "/both", "/trace"):
         assert route in routes
     assert "GET    /items" in routes and "POST   /items" in routes
     assert "GET    /both" in routes and "POST   /both" in routes and "TRACE  /trace" in routes
@@ -263,6 +265,7 @@ def test_rust_edge_cases(tmp_path, capsys):
         "SELECT s.name, s.private, s.kind, s.signature, s.doc, s.decorators, f.path FROM symbols s "
         "JOIN files f ON f.id = s.file_id WHERE f.lang = 'rust'")}
     assert rows["make"]["signature"] == "macro_rules! make" and "Macro doc" in rows["make"]["doc"]
+    assert rows["make"]["private"] == 0 and rows["hidden"]["private"] == 1
     assert rows["documented"]["doc"] == "Function doc." and rows["documented"]["decorators"] is None
     assert rows["placeholder"]["doc"] == "Uses `https://<host>` and Vec<String>."
     assert rows["placeholder"]["signature"] == "pub fn placeholder()"

@@ -4,6 +4,7 @@ import re
 from collections import defaultdict
 
 from .config import load_languages
+from .query import is_test_path
 from .text import split_identifier
 
 FAMILY = {"python": "py", "csharp": "net", "razor": "net", "javascript": "js", "typescript": "js",
@@ -165,6 +166,18 @@ def resolve_calls(con, root=None) -> dict:
     hint_cache = {}
     test_ns_cache = {}
 
+    def local_function_visible(cand, src_id):
+        """A nested function/closure is only visible inside the function that encloses it."""
+        p = syms[cand]["parent_id"]
+        while p is not None and p in syms:
+            if syms[p]["kind"] in ("function", "method", "constructor"):
+                anc = src_id
+                while anc is not None and anc in syms and anc != p:
+                    anc = syms[anc]["parent_id"]
+                return anc == p
+            p = syms[p]["parent_id"]
+        return True
+
     def test_namespace(sid):
         """Nearest enclosing Rust-like `mod tests` namespace, so test helpers don't shadow production symbols."""
         if sid in test_ns_cache:
@@ -187,7 +200,9 @@ def resolve_calls(con, root=None) -> dict:
         cands = [x for x in by_name.get(c["name"], [])
                  if FAMILY.get(syms[x]["lang"]) == fam or syms[x]["lang"] == "sql" and syms[x]["kind"] in ("procedure", "function")]
         src_ns = test_namespace(c["src_id"])
-        cands = [x for x in cands if test_namespace(x) in (None, src_ns)]
+        cands = [x for x in cands if test_namespace(x) in (None, src_ns) and local_function_visible(x, c["src_id"])]
+        if not is_test_path(file_path[c["file_id"]]):
+            cands = [x for x in cands if not is_test_path(syms[x]["path"])]
         if not cands:
             updates.append((None, "external", c["id"]))
             stats["external"] += 1

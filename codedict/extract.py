@@ -79,6 +79,7 @@ STD_MACROS = {"assert", "assert_eq", "assert_ne", "debug_assert", "debug_assert_
               "concat_idents", "stringify", "compile_error", "include", "include_str", "include_bytes",
               "cfg", "column", "line", "file", "module_path", "matches", "try", "thread_local", "lazy_static"}
 RUST_WRAPPERS = {"Box", "Arc", "Rc", "Pin", "Mutex", "RwLock"}
+RUST_IDENTITY_METHODS = {"clone", "to_owned", "as_ref", "as_mut", "borrow", "borrow_mut", "deref", "deref_mut"}
 
 
 def callee_parts(text: str) -> tuple[str, str]:
@@ -348,8 +349,15 @@ class TreeSitterExtractor:
                 fn = next((c for c in fn.named_children if c.type != "type_arguments"), None)
                 if fn is None:
                     return ""
-            if fn.type == "field_expression":  # chained method: assume the chain keeps the receiver type
-                return self._rust_expr_receiver(fn.child_by_field_name("value"))
+            if fn.type == "field_expression":
+                # Chained method: keep the receiver type only for self/type builders and identity-like methods;
+                # iterator adapters (`.into_iter().filter()`) return an unrelated type.
+                recv = self._rust_expr_receiver(fn.child_by_field_name("value"))
+                field = fn.child_by_field_name("field")
+                method = self._text(field).strip() if field is not None else ""
+                if recv and recv != "?" and (recv == "self" or recv[:1].isupper() or method in RUST_IDENTITY_METHODS):
+                    return recv
+                return ""
             if fn.type not in ("identifier", "scoped_identifier"):
                 return ""
             name, receiver = callee_parts(self._text(fn))
@@ -384,8 +392,7 @@ class TreeSitterExtractor:
         name, receiver = callee_parts(text)
         if node.type == "call_expression" and target.type == "field_expression":
             recv = self._rust_expr_receiver(target.child_by_field_name("value"))
-            if recv:
-                receiver = recv
+            receiver = recv or "?"  # unknown chain: do not use the previous method name as a receiver
         elif node.type == "call_expression" and target.type == "scoped_identifier" and text.lstrip().startswith("<"):
             recv = self._rust_ufcs_receiver(text)
             if recv:
@@ -459,6 +466,9 @@ class TreeSitterExtractor:
                             and base != "main" and not re.search(r"\bpub(?:\(|\s)", sig) \
                             and not self._in_trait_context(node):
                         private = True  # no `pub` (and not a trait member): module-private, like `private`
+                    elif kind == "macro":
+                        private = not any("macro_export" in d for d in decorators) \
+                            and not re.search(r"\bpub(?:\(|\s)", sig)
                     attrs = node.child_by_field_name("attributes")
                     if attrs is not None:
                         first_attr = next((c for c in attrs.named_children if c.type == "attribute_item"), None)
@@ -616,6 +626,8 @@ class TreeSitterExtractor:
         fname = callee_parts(self._text(func))[0].lower() if func is not None else ""
         if fname in self._AXUM_VERBS:
             return [(fname.upper(), handler(args[0]))]
+        if fname.endswith("_service") and fname[:-8] in self._AXUM_VERBS:
+            return [(fname[:-8].upper(), handler(args[0]))]
         if fname == "any":
             return [("ANY", handler(args[0]))]
         if fname == "on" and len(args) >= 2:  # on(MethodFilter::GET | MethodFilter::POST, handler)
