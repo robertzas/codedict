@@ -16,13 +16,17 @@ function_item = "function"
 function_signature_item = "function"
 macro_definition = "macro"
 
+[var_functions]
+node = "let_declaration"
+values = ["closure_expression"]
+
 [calls]
 call_expression = "function"
 struct_expression = "name"
 macro_invocation = "macro"
 
 [imports]
-nodes = ["use_declaration"]
+nodes = ["use_declaration", "extern_crate_declaration"]
 
 # Attributes (and doc comments) sit in an `attributes` wrapper child of the item.
 [decorators]
@@ -36,13 +40,13 @@ style = "comments"
 nodes = ["string_literal", "raw_string_literal", "byte_string_literal", "c_string_literal"]
 
 # Typed variable or constructed with `Type::new()` / `Type { .. }` / `Type(..)`, so
-# `srv.start()` links to Server. Handles `&'a mut`, `&dyn Trait`, `impl Trait`,
-# `Box<Server>` (declared) and `&Server::new()` / `Box::new(Server::new())` (constructed).
+# `srv.start()` links to Server. Handles `&'a mut`, `*mut`, `&dyn Trait`, `impl Trait`,
+# nested wrappers (`Arc<Mutex<Server>>`, `Box<dyn Worker>`) and `Box::new(Server::new())`.
 # Groups: var, type. The wrapper pattern comes last so it overwrites the outer type.
 [types]
-patterns = ["\\b(?P<var>[a-z_]\\w*)\\s*:\\s*(?:&\\s*(?:'\\w+\\s+)?(?:mut\\s+)?|(?:Box|Arc|Rc|Pin)<\\s*)?(?:dyn\\s+|impl\\s+)?(?:\\w+::)*(?P<type>[A-Z]\\w*)",
-            '\b(?P<var>[a-z_]\w*)\s*=\s*&?\s*(?:mut\s+)?(?:\w+::)*(?P<type>[A-Z]\w*)(?:::|\s*\{|\s*\()',
-            '\b(?P<var>[a-z_]\w*)\s*=\s*&?\s*(?:(?:Box|Arc|Rc|Pin|Mutex|RwLock)::new\s*\(\s*(?:\w+::)*(?P<type>[A-Z]\w*))']
+patterns = ["\\b(?P<var>[a-z_]\\w*)\\s*:\\s*(?:(?:&\\s*(?:'\\w+\\s+)?(?:mut\\s+)?|\\*\\s*(?:const\\s+|mut\\s+)?|(?:Box|Arc|Rc|Pin|Mutex|RwLock)\\s*<\\s*))*\\s*(?:dyn\\s+|impl\\s+)?(?:::)?(?:\\w+::)*(?P<type>[A-Z]\\w*)",
+            '\b(?P<var>[a-z_]\w*)\s*=\s*&?\s*(?:mut\s+)?(?:::)?(?:\w+::)*(?P<type>[A-Z]\w*)(?:::|\s*\{|\s*\()',
+            '\b(?P<var>[a-z_]\w*)\s*=\s*&?\s*(?:mut\s+)?(?:(?:Box|Arc|Rc|Pin|Mutex|RwLock)::new\s*\(\s*)*(?:\w+::)*(?P<type>[A-Z]\w*)']
 
 # `impl Server { fn start(&self) }` is named Server.start; the impl's `type` field is the owner.
 [methods]

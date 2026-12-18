@@ -200,8 +200,8 @@ For another language, copy a `.toml` from `codedict/languages/` to the project's
 2. **Hash:** sha256 per file; only changed files are reprocessed.
 3. **Extraction:** tree-sitter with one `.toml` per language (grammar node → universal kind). SQL and Razor by regex.
 4. **Per-symbol record:** kind, qualified name, lines, signature, doc comment, decorators and parent.
-5. **Extra facts:** HTTP routes (.NET, Minimal API, FastAPI/Flask, Spring, Nest, Express, Razor `@page`, Rust axum `.route(...)` and Rocket/Actix `#[get(...)]`), SQL tables in strings and `.sql` files, `EXEC` calls.
-6. **Call resolution without a compiler**, with `high/medium/low` confidence: same file, declared variable type, inheritance, `partial class`, methods outside the type (Go), imports and same directory.
+5. **Extra facts:** HTTP routes (.NET, Minimal API, FastAPI/Flask, Spring, Nest, Express, Razor `@page`, Rust axum `.route(...)`/`.nest(...)` and Rocket/Actix `#[get(...)]`), SQL tables in strings and `.sql` files, `EXEC` calls.
+6. **Call resolution without a compiler**, with `high/medium/low` confidence: same file, declared variable type, inheritance and Rust trait impls, `partial class`, methods outside the type (Go, Rust `impl`), imports and same directory.
 7. **Cross-language bridges:** `npm run`, `python -m`, `go run`, `dotnet run` and `cargo run` link, for example, a C# app to the TypeScript script it runs.
 8. **Ranking:** PageRank on the call graph × usage in other files.
 9. **Search:** SQLite FTS5 over identifier words (`calculateTax` → `calculate tax`), path and docs, accent-insensitive, with inflections.

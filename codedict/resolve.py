@@ -23,7 +23,7 @@ COMMON_NAMES = {
 }
 
 
-CLASS_KINDS = {"class", "struct", "record", "interface"}
+CLASS_KINDS = {"class", "struct", "record", "interface", "enum"}
 TYPED = {"net", "jvm", "py", "js", "go", "rs"}  # families with classes/structs and typed receivers
 IMPLICIT_THIS = {"net", "jvm"}  # a bare `Foo()` may call an own method only in C#/Java
 
@@ -78,6 +78,8 @@ def resolve_calls(con, root=None) -> dict:
         path = s["path"]
         stem = path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
         hints = {stem}
+        if stem == "mod" and "/" in path:  # Rust `src/foo/mod.rs` is module `foo`
+            hints.add(path.rsplit("/", 2)[-2])
         if "." in s["qualified"]:
             hints.add(s["qualified"].rsplit(".", 1)[0].rsplit(".", 1)[-1])
         anc = s["parent_id"]
@@ -161,28 +163,61 @@ def resolve_calls(con, root=None) -> dict:
         return var_types[file_id].get(receiver.split(".")[-1])
 
     hint_cache = {}
+    test_ns_cache = {}
+
+    def test_namespace(sid):
+        """Nearest enclosing Rust-like `mod tests` namespace, so test helpers don't shadow production symbols."""
+        if sid in test_ns_cache:
+            return test_ns_cache[sid]
+        p = syms[sid]["parent_id"] if sid in syms else None
+        found = None
+        while p is not None and p in syms:
+            s = syms[p]
+            if s["kind"] == "namespace" and s["name"].split(".")[-1].lower() in ("test", "tests"):
+                found = p
+                break
+            p = s["parent_id"]
+        test_ns_cache[sid] = found
+        return found
+
     stats = defaultdict(int)
     updates = []
     for c in con.execute("SELECT id, file_id, src_id, name, receiver FROM calls"):
         fam = FAMILY.get(file_lang.get(c["file_id"]), "?")
         cands = [x for x in by_name.get(c["name"], [])
                  if FAMILY.get(syms[x]["lang"]) == fam or syms[x]["lang"] == "sql" and syms[x]["kind"] in ("procedure", "function")]
+        src_ns = test_namespace(c["src_id"])
+        cands = [x for x in cands if test_namespace(x) in (None, src_ns)]
         if not cands:
             updates.append((None, "external", c["id"]))
             stats["external"] += 1
-            continue
-        if len(cands) > AMBIGUOUS_LIMIT:
-            updates.append((None, "ambiguous", c["id"]))
-            stats["ambiguous"] += 1
             continue
         src_path = file_path[c["file_id"]]
         src_parent = syms[c["src_id"]]["parent_id"] if c["src_id"] in syms else None
         receiver = (c["receiver"] or "").lower()
         oo = fam in TYPED
-        src_family = family(owner_class(c["src_id"])) if oo and owner_class(c["src_id"]) else set()
         # Typed receiver: `TagList customerTags;` makes customerTags.X() look for TagList (and its bases).
         rtype = receiver_type(c["file_id"], c["receiver"]) if oo and receiver and receiver not in SELF_LIKE else None
-        rtype_family = set().union(*(family(q) for q in class_by_short.get(rtype, ()))) if rtype else set()
+        if receiver and receiver not in SELF_LIKE and rtype is None and len(cands) > 1:
+            # A module-qualified call (`jobs::list`) narrows a very common name before the ambiguity cap.
+            r = receiver.lstrip("_")
+            hinted = []
+            for x in cands:
+                if x not in hint_cache:
+                    hint_cache[x] = module_hints(x)
+                if r in {h.lower() for h in hint_cache[x]}:
+                    hinted.append(x)
+            if hinted:
+                cands = hinted
+        if len(cands) > AMBIGUOUS_LIMIT:
+            updates.append((None, "ambiguous", c["id"]))
+            stats["ambiguous"] += 1
+            continue
+        src_family = family(owner_class(c["src_id"])) if oo and owner_class(c["src_id"]) else set()
+        if rtype == "Self":  # Rust `let x: Self = ...`: the receiver is the current impl's type
+            rtype_family = src_family
+        else:
+            rtype_family = set().union(*(family(q) for q in class_by_short.get(rtype, ()))) if rtype else set()
         scored = []
         if not receiver:
             def reachable(x):

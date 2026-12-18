@@ -93,6 +93,9 @@ def test_class_graph_helpers_every_language():
     assert _var_types("fn g(w: &dyn Worker, x: impl Send, b: Box<dyn Worker>, r: &'a mut Server) {}\n"
                       "let s = &Server::new(a);\nlet bx = Box::new(Server::new(a));", rx["rust"]) == {
         "w": "Worker", "x": "Send", "b": "Worker", "r": "Server", "s": "Server", "bx": "Server"}
+    assert _var_types("let a: Arc<Mutex<Server>> = x;\nfn f(p: &&Server, q: *mut Worker) {}\n"
+                      "let b = Arc::new(Mutex::new(Server::new()));", rx["rust"]) == {
+        "a": "Server", "p": "Server", "q": "Worker", "b": "Server"}
 
 
 def test_bridges(tmp_path):
@@ -112,6 +115,24 @@ def test_bridges(tmp_path):
                                         "cargo run = src/main.rs, cargo run --bin report = src/bin/report.rs, "
                                         "cargo run --package tool = crates/tool/src/main.rs, "
                                         "cargo run --manifest-path crates/tool/Cargo.toml --bin tool = crates/tool/src/main.rs")
+
+
+def test_cargo_bridges_with_manifests(tmp_path):
+    from codedict.query import _bridges
+    (tmp_path / "Cargo.toml").write_text('[package]\nname = "app"\nversion = "0.1.0"\n', encoding="utf-8")
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "main.rs").write_text("", encoding="utf-8")
+    (tmp_path / "services" / "worker" / "src").mkdir(parents=True)
+    (tmp_path / "services" / "worker" / "Cargo.toml").write_text(
+        '[package]\nname = "worker"\nversion = "0.1.0"\n', encoding="utf-8")
+    (tmp_path / "services" / "worker" / "src" / "main.rs").write_text("", encoding="utf-8")
+    (tmp_path / "examples").mkdir()
+    (tmp_path / "examples" / "demo.rs").write_text("", encoding="utf-8")
+    code = ('sh("cargo run --bin app"); sh("cargo run --bin nope"); sh("cargo run -p worker"); '
+            'sh("cargo run --example demo")')
+    assert _bridges(tmp_path, code) == ("cargo run --bin app = src/main.rs, "
+                                        "cargo run -p worker = services/worker/src/main.rs, "
+                                        "cargo run --example demo = examples/demo.rs")
 
 
 def test_rust(project):
@@ -149,6 +170,88 @@ def test_rust(project):
         "pub const MAX_RETRIES" in _used_constants(root, rows["retries"], "MAX_RETRIES")[0]
     assert is_test_path("src/rust/tests.rs")
     assert {"main.rs", "lib.rs", "build.rs"} <= ENTRY_FILES
+
+
+def test_rust_edge_cases(tmp_path, capsys):
+    from codedict.cli import main
+    from codedict.query import callees_text, callers_text, routes_text
+    root = tmp_path / "edge"
+    (root / "src" / "server").mkdir(parents=True)
+    (root / "src" / "server" / "mod.rs").write_text(
+        "pub struct Server { addr: String }\n"
+        "pub trait Worker { fn work(&self); }\n"
+        "impl Server {\n"
+        "    pub fn new(addr: String) -> Self { Self { addr } }\n"
+        "    pub fn start(&self) { self.handle(); }\n"
+        "    pub fn copy(&self) -> Self {\n"
+        "        let other: Self = Self::new(String::new());\n"
+        "        other.start();\n"
+        "        other\n"
+        "    }\n"
+        "    fn handle(&self) {}\n"
+        "}\n"
+        "impl Worker for Server { fn work(&self) { self.start(); } }\n"
+        "impl std::error::Error for Server {}\n"
+        "pub fn announce() {}\n"
+        "pub fn run_chain() {\n"
+        "    Server::new(String::new()).start();\n"
+        "    crate::server::announce();\n"
+        "}\n", encoding="utf-8")
+    (root / "src" / "client.rs").write_text(
+        "use crate::server::{Server, Worker};\n"
+        "pub fn go() {\n"
+        "    Box::new(Server::new(String::new())).start();\n"
+        "    <Server as Worker>::work(&Server::new(String::new()));\n"
+        "}\n", encoding="utf-8")
+    (root / "src" / "web.rs").write_text(
+        "async fn get_item() {}\n"
+        "async fn list_items() {}\n"
+        "fn routes() {\n"
+        "    Router::new()\n"
+        "        .nest(\"/api\", Router::new().route(\"/items/{id}\", get(get_item)))\n"
+        "        .route(\"/items\", on(MethodFilter::GET | MethodFilter::POST, list_items))\n"
+        "        .route(\"/health\", get(move || async { \"ok\".into_response() }));\n"
+        "}\n"
+        "#[get(r\"/raw\")]\n"
+        "fn raw() {}\n", encoding="utf-8")
+    (root / "src" / "traits.rs").write_text(
+        "pub enum Color { Red }\n"
+        "pub trait Paint { fn paint(&self); }\n"
+        "impl Paint for Color {}\n"
+        "pub fn use_color(c: &Color) { c.paint(); }\n", encoding="utf-8")
+    (root / "src" / "docs.rs").write_text(
+        "/// Macro doc.\n"
+        "#[macro_export]\n"
+        "macro_rules! make { () => {}; }\n"
+        "#[doc = \"Function doc.\"]\n"
+        "pub fn documented() {}\n"
+        "pub fn closures() {\n"
+        "    let cb = |x: i32| x + 1;\n"
+        "    cb(1);\n"
+        "}\n", encoding="utf-8")
+    summary = index_project(root, verbose=False)
+    assert summary["errors"] == 0
+    con = connect(root)
+    assert "run_chain" in callers_text(con, "Server.start")
+    assert "Server.copy" in callers_text(con, "Server.start")
+    assert "go" in callers_text(con, "Server.start")
+    assert "go" in callers_text(con, "Server.work")
+    assert "run_chain" in callers_text(con, "announce") and "[high]" in callers_text(con, "announce")
+    assert "use_color" in callers_text(con, "Paint.paint")  # enum + empty trait impl default method
+    routes = routes_text(con)
+    for route in ("/api/items/{id}", "/items", "/health", "/raw"):
+        assert route in routes
+    assert "GET    /items" in routes and "POST   /items" in routes
+    assert "into_response" not in routes
+    rows = {r["name"]: r for r in con.execute(
+        "SELECT s.name, s.kind, s.signature, s.doc, s.decorators, f.path FROM symbols s "
+        "JOIN files f ON f.id = s.file_id WHERE f.lang = 'rust'")}
+    assert rows["make"]["signature"] == "macro_rules! make" and "Macro doc" in rows["make"]["doc"]
+    assert rows["documented"]["doc"] == "Function doc." and rows["documented"]["decorators"] is None
+    assert rows["cb"]["kind"] == "function" and rows["cb"]["signature"] == "let cb = |x: i32|"
+    assert "Server.work" in callees_text(con, "Server.copy") or "Server.start" in callees_text(con, "Server.copy")
+    main(["--root", str(root), "stats"])
+    assert "parse errors" not in capsys.readouterr().out
 
 
 def test_claude_code_hook_and_setup(project, tmp_path):

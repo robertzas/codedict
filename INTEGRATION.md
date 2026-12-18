@@ -129,7 +129,7 @@ Python, JavaScript, TypeScript/TSX, C#, Java, Go, Rust, SQL and Razor work out o
 - `[kinds]`: which grammar nodes are classes, functions and methods. Grammars come from `tree-sitter-language-pack`, which has more than 160 languages.
 - `[calls]`: which node is a call.
 - `[types]`: how the language declares a variable's type, for example `repo: OrderRepo`. This links `repo.save()` to the right class.
-- `[methods]`: only when methods live outside the type, as in Go (`func (c *Command) Run()`).
+- `[methods]`: only when methods live outside the type, as in Go (`func (c *Command) Run()`) or Rust (`impl Server { fn start(&self) }`).
 
 ## 6. Check that it works on your project, with no tokens
 

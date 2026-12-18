@@ -81,7 +81,7 @@ codedict routes
 codedict tables
 ```
 
-Compare with reality using `grep` (`[Http*]`, `[Route]`, `MapGet/MapPost`, `@app.get`, `@page` attributes, SQL strings). Report: real routes found, real routes missed, invented routes. For tables, check 10 at random.
+Compare with reality using `grep` (`[Http*]`, `[Route]`, `MapGet/MapPost`, `@app.get`, `#[get(...)]`, `.route(...)`, `@page` attributes, SQL strings). Report: real routes found, real routes missed, invented routes. For tables, check 10 at random.
 
 ## Step 6: token savings (estimate)
 

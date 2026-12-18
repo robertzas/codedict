@@ -145,7 +145,7 @@ def main(argv=None):
         print("symbols by kind:", dict(q("SELECT kind, COUNT(*) FROM symbols GROUP BY kind")))
         print("calls by confidence:", dict(q("SELECT COALESCE(confidence,'?'), COUNT(*) FROM calls GROUP BY 1")))
         print("routes:", q("SELECT COUNT(*) FROM routes")[0][0], "| sql refs:", q("SELECT COUNT(*) FROM sql_refs")[0][0])
-        errs = q("SELECT path, meta FROM files WHERE meta LIKE '%\"error\"%'")
+        errs = q("SELECT path, meta FROM files WHERE meta GLOB '*\"error\":*'")
         if errs:
             print("parse errors:", [e[0] for e in errs][:20])
     con.close()

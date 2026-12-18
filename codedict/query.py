@@ -1,14 +1,18 @@
 """Read-side API shared by CLI, MCP server and renderers."""
 import json
 import math
+import os
 import re
+import tomllib
 from collections import Counter, defaultdict
 
+from .config import DEFAULT_IGNORE_DIRS
 from .text import QUERY_STOPWORDS, one_line, split_identifier, strip_accents, vocabulary_words
 
 ABBR = {"namespace": "ns", "class": "cls", "interface": "ifc", "struct": "struct", "record": "rec",
         "enum": "enum", "type": "type", "function": "fn", "method": "m", "constructor": "ctor",
-        "property": "prop", "procedure": "proc", "view": "view", "table": "tbl", "trigger": "trg"}
+        "property": "prop", "procedure": "proc", "view": "view", "table": "tbl", "trigger": "trg",
+        "macro": "mac"}
 MAP_HIDDEN = {"property"}
 ENTRY_FILES = {"main.py", "__main__.py", "app.py", "manage.py", "wsgi.py", "asgi.py", "program.cs",
                "startup.cs", "main.go", "index.ts", "index.js", "server.ts", "server.js", "main.ts",
@@ -17,7 +21,7 @@ ENTRY_FILES = {"main.py", "__main__.py", "app.py", "manage.py", "wsgi.py", "asgi
 
 TEST_RE = re.compile(
     r"(^|/)(tests?|specs?|__tests__|testing|e2e)(/|$)|(^|/)test_[^/]*$|_tests?\.\w+$|\.(spec|test)\.\w+$"
-    r"|[.\-_](unit|integration|functional)?tests?(/|$)|(^|/)tests?\.\w+$", re.I)
+    r"|[.\-_](unit|integration|functional)?tests?(/|$)|(^|/)(?:tests?|testing)\.\w+$", re.I)
 
 
 def is_test_path(path: str) -> bool:
@@ -118,6 +122,13 @@ def _ambiguous(rows) -> str:
     lines = ["Multiple matches. Use the qualified name or #id:"]
     lines += [f"  #{r['id']} {sym_line(r)}" for r in rows]
     return "\n".join(lines)
+
+
+def _needs_ambiguous(rows, name: str) -> bool:
+    if len(rows) < 2 or name.startswith("#"):
+        return False
+    # Overloads/partial parts in one file keep the top hit; same qualified name in different files is ambiguous.
+    return rows[0]["qualified"] != name or len({r["file_id"] for r in rows}) > 1
 
 
 # ---------------------------------------------------------------- search
@@ -307,11 +318,155 @@ def _code_text(root, r) -> str:
 
 _npm_cache = {}
 _cargo_bin_cache = {}
+_cargo_manifest_cache = {}
 # Code in one language that starts a program in another: the target file closes the flow across languages.
 _RUNNERS = [(re.compile(r"\b(?:python3?|py)\s+-m\s+([\w.]+)"), "module"),
             (re.compile(r"\bgo run\s+([\w./-]+)"), "path"),
             (re.compile(r"\bdotnet run\s+--project\s+([\w./\\-]+)"), "path"),
             (re.compile(r"\b(?:python3?|node|deno run|bun|tsx|ts-node)\s+([\w./-]+\.(?:py|js|mjs|ts))\b"), "path")]
+
+
+def _cargo_manifests(root):
+    """Map relative Cargo.toml -> {package, bins, examples}; cached per project root."""
+    if root in _cargo_manifest_cache:
+        return _cargo_manifest_cache[root]
+    manifests, by_package = {}, defaultdict(list)
+
+    def rel(path):
+        return os.path.relpath(path, root).replace(os.sep, "/")
+
+    def add(targets, name, path):
+        if name and os.path.isfile(path):
+            targets[name] = rel(path)
+
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames if d not in DEFAULT_IGNORE_DIRS]
+        if "Cargo.toml" not in filenames:
+            continue
+        manifest = os.path.join(dirpath, "Cargo.toml")
+        try:
+            with open(manifest, encoding="utf-8") as f:
+                data = tomllib.loads(f.read())
+        except (OSError, ValueError):
+            continue
+        pkg = data.get("package")
+        pkg = pkg.get("name") if isinstance(pkg, dict) else None
+        bins, examples = {}, {}
+        src_main = os.path.join(dirpath, "src", "main.rs")
+        add(bins, pkg or os.path.basename(dirpath), src_main)
+        bin_dir = os.path.join(dirpath, "src", "bin")
+        if os.path.isdir(bin_dir):
+            for name in sorted(os.listdir(bin_dir)):
+                path = os.path.join(bin_dir, name)
+                if name.endswith(".rs") and os.path.isfile(path):
+                    add(bins, name[:-3], path)
+                elif os.path.isfile(os.path.join(path, "main.rs")):
+                    add(bins, name, os.path.join(path, "main.rs"))
+        for entry in data.get("bin", []) if isinstance(data.get("bin"), list) else []:
+            if isinstance(entry, dict) and entry.get("name"):
+                if entry.get("path"):
+                    add(bins, entry["name"], os.path.normpath(os.path.join(dirpath, entry["path"])))
+                else:
+                    for cand in (os.path.join(bin_dir, entry["name"] + ".rs"),
+                                 os.path.join(bin_dir, entry["name"], "main.rs"), src_main):
+                        if os.path.isfile(cand):
+                            add(bins, entry["name"], cand)
+                            break
+        ex_dir = os.path.join(dirpath, "examples")
+        if os.path.isdir(ex_dir):
+            for fn in sorted(os.listdir(ex_dir)):
+                path = os.path.join(ex_dir, fn)
+                if fn.endswith(".rs") and os.path.isfile(path):
+                    add(examples, fn[:-3], path)
+                elif os.path.isfile(os.path.join(path, "main.rs")):
+                    add(examples, fn, os.path.join(path, "main.rs"))
+        for entry in data.get("example", []) if isinstance(data.get("example"), list) else []:
+            if isinstance(entry, dict) and entry.get("name") and entry.get("path"):
+                add(examples, entry["name"], os.path.normpath(os.path.join(dirpath, entry["path"])))
+        mrel = rel(manifest)
+        manifests[mrel] = {"package": pkg or "", "bins": bins, "examples": examples}
+        if pkg:
+            by_package[pkg].append(mrel)
+    result = (manifests, dict(by_package))
+    _cargo_manifest_cache[root] = result
+    return result
+
+
+def _cargo_hit(root, seg, manifests):
+    names, by_package = manifests
+    bin_m = re.search(r"--bin(?:=|\s+)([\w-]+)", seg)
+    pkg_m = re.search(r"(?:^|\s)(?:-p|--package)(?:=|\s+)([\w-]+)", seg)
+    man_m = re.search(r"--manifest-path(?:=|\s+)([\w./\\-]+)", seg)
+    ex_m = re.search(r"--example(?:=|\s+)([\w-]+)", seg)
+    bin_name = bin_m.group(1) if bin_m else None
+    man = None
+    if man_m:
+        mp = man_m.group(1).replace("\\", "/")
+        if os.path.isabs(mp):
+            try:
+                mp = os.path.relpath(mp, root).replace(os.sep, "/")
+            except ValueError:
+                pass
+        else:
+            mp = os.path.normpath(mp).replace(os.sep, "/")
+        man = names.get(mp)
+    if pkg_m:
+        pkg = pkg_m.group(1)
+        if not (man and man["package"] == pkg):
+            for mrel in sorted(by_package.get(pkg, [])):
+                cand = names[mrel]
+                if not bin_name or bin_name in cand["bins"]:
+                    man = cand
+                    break
+            if man is not None and man["package"] != pkg:
+                man = None
+    elif not man_m and "Cargo.toml" in names:
+        man = names["Cargo.toml"]
+    if man:
+        if ex_m:
+            hit = man["examples"].get(ex_m.group(1))
+        elif bin_name:
+            hit = man["bins"].get(bin_name)
+        else:
+            hit = man["bins"].get(man["package"]) or \
+                (next(iter(man["bins"].values())) if len(man["bins"]) == 1 else None)
+        if hit:
+            return hit
+    # Fallback for repos without Cargo.toml files (or unusual layouts).
+    prefixes = []
+    if man_m:  # --manifest-path crates/tool/Cargo.toml -> crates/tool/src/...
+        man_dir = man_m.group(1).replace("\\", "/").rsplit("/", 1)[0].lstrip("./") \
+            if "/" in man_m.group(1) or "\\" in man_m.group(1) else ""
+        if man_dir not in ("", "."):
+            prefixes.append(man_dir)
+    if pkg_m and not man_m:
+        pkg = pkg_m.group(1)
+        prefixes += [f"crates/{pkg}", pkg]
+    prefixes.append("")
+    hit = None
+    for pre in prefixes:
+        stem = f"{pre}/" if pre else ""
+        if ex_m:
+            cands = [f"{stem}examples/{ex_m.group(1)}.rs"]
+        else:
+            cands = [f"{stem}src/bin/{bin_name}.rs"] if bin_name else [f"{stem}src/main.rs"]
+            if bin_name and pre and (bin_name == pkg_m.group(1) if pkg_m else bin_name == pre.rsplit("/", 1)[-1]):
+                cands.append(f"{stem}src/main.rs")  # the package's own binary is named after the package
+        hit = next((p for p in cands if (root / p).exists()), None)
+        if hit:
+            return hit
+    if not hit and bin_name:  # workspace member not named above: crates/<any>/src/bin/<bin>.rs
+        key = (str(root), bin_name)
+        if key not in _cargo_bin_cache:
+            found_bin = None
+            for pat in (f"crates/*/src/bin/{bin_name}.rs", f"*/src/bin/{bin_name}.rs"):
+                hits = sorted(root.glob(pat))
+                if hits:
+                    found_bin = hits[0].relative_to(root).as_posix()
+                    break
+            _cargo_bin_cache[key] = found_bin
+        hit = _cargo_bin_cache[key]
+    return hit or None
 
 
 def _bridges(root, code: str) -> str:
@@ -335,43 +490,12 @@ def _bridges(root, code: str) -> str:
             hit = next((p for p in paths if (root / p).exists()), None)
             if hit:
                 found.append(f"{m.group(0)} = {hit.lstrip('./')}")
-    for m in re.finditer(r"\bcargo\s+run\b([^\n;\"']*)", code):
+    cargo_matches = list(re.finditer(r"\bcargo\s+run\b([^\n;\"']*)", code))
+    manifests = _cargo_manifests(root) if cargo_matches else None
+    for m in cargo_matches:
         seg = re.split(r"\s--(?:\s|$)", m.group(1), maxsplit=1)[0].strip()  # args before `--` separator
         display = "cargo run" + (f" {seg}" if seg else "")
-        bin_m = re.search(r"--bin(?:=|\s+)([\w-]+)", seg)
-        pkg_m = re.search(r"(?:^|\s)(?:-p|--package)(?:=|\s+)([\w-]+)", seg)
-        man_m = re.search(r"--manifest-path(?:=|\s+)([\w./\\-]+)", seg)
-        bin_name = bin_m.group(1) if bin_m else None
-        prefixes = []
-        if man_m:  # --manifest-path crates/tool/Cargo.toml -> crates/tool/src/...
-            man_dir = man_m.group(1).replace("\\", "/").rsplit("/", 1)[0].lstrip("./") \
-                if "/" in man_m.group(1) or "\\" in man_m.group(1) else ""
-            if man_dir not in ("", "."):
-                prefixes.append(man_dir)
-        if pkg_m and not man_m:
-            pkg = pkg_m.group(1)
-            prefixes += [f"crates/{pkg}", pkg]
-        prefixes.append("")
-        hit = None
-        for pre in prefixes:
-            stem = f"{pre}/" if pre else ""
-            cands = [f"{stem}src/bin/{bin_name}.rs"] if bin_name else [f"{stem}src/main.rs"]
-            if bin_name and pre and (bin_name == pkg_m.group(1) if pkg_m else bin_name == pre.rsplit("/", 1)[-1]):
-                cands.append(f"{stem}src/main.rs")  # the package's own binary is named after the package
-            hit = next((p for p in cands if (root / p).exists()), None)
-            if hit:
-                break
-        if not hit and bin_name:  # workspace member not named above: crates/<any>/src/bin/<bin>.rs
-            key = (str(root), bin_name)
-            if key not in _cargo_bin_cache:
-                found_bin = None
-                for pat in (f"crates/*/src/bin/{bin_name}.rs", f"*/src/bin/{bin_name}.rs"):
-                    hits = sorted(root.glob(pat))
-                    if hits:
-                        found_bin = hits[0].relative_to(root).as_posix()
-                        break
-                _cargo_bin_cache[key] = found_bin
-            hit = _cargo_bin_cache[key]
+        hit = _cargo_hit(root, seg, manifests)
         if hit:
             found.append(f"{display} = {hit}")
     return ", ".join(dict.fromkeys(found))
@@ -449,7 +573,7 @@ def callers_text(con, name: str, limit: int = 30) -> str:
     rows = find_symbols(con, name)
     if not rows:
         return f"Symbol '{name}' not found."
-    if len(rows) > 1 and rows[0]["qualified"] != name:
+    if _needs_ambiguous(rows, name):
         return _ambiguous(rows)
     target = rows[0]
     out = [f"Callers of {sym_line(target)}"]
@@ -468,7 +592,7 @@ def callees_text(con, name: str, limit: int = 40) -> str:
     rows = find_symbols(con, name)
     if not rows:
         return f"Symbol '{name}' not found."
-    if len(rows) > 1 and rows[0]["qualified"] != name:
+    if _needs_ambiguous(rows, name):
         return _ambiguous(rows)
     src = rows[0]
     out = [f"Calls made by {sym_line(src)}"]
@@ -490,7 +614,7 @@ def show_text(con, root, name: str, source: bool = True, max_lines: int = 200) -
     rows = find_symbols(con, name)
     if not rows:
         return f"Symbol '{name}' not found. Try: codedict search \"{name}\""
-    if len(rows) > 1 and rows[0]["qualified"] != name and not name.startswith("#"):
+    if _needs_ambiguous(rows, name):
         return _ambiguous(rows)
     r = rows[0]
     out = [f"{r['kind']} {r['qualified']}  ({r['lang']})", f"location: {loc(r)}", f"signature: {r['signature']}"]

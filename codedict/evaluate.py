@@ -111,7 +111,8 @@ def audit(con, root: Path, kind: str, n: int, confidence: str | None, seed: int)
     rows = list(con.execute(
         "SELECT c.line, c.name, c.receiver, f.path FROM calls c JOIN files f ON f.id = c.file_id "
         "WHERE c.confidence = 'external' AND EXISTS (SELECT 1 FROM symbols s WHERE s.name = c.name "
-        "AND s.kind IN ('function','method','class','procedure','constructor'))"))
+        "AND s.kind IN ('function','method','class','struct','record','interface','enum','type',"
+        "'procedure','constructor','macro'))"))
     rnd.shuffle(rows)
     out = [f"{len(rows)} calls marked external although a symbol with the same name exists. "
            f"Sample {min(n, len(rows))}; count how many SHOULD have been linked (= missed links):\n"]
