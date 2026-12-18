@@ -73,7 +73,9 @@ def clean_comment(raw: str) -> str:
             lines.append(line)
     text = " ".join(lines)
     text = re.sub(r"<param name=\"(\w+)\">", r"\1: ", text)
-    text = re.sub(r"<[^>]+>", " ", text)
+    # Only strip XML documentation tags: Rust/Java docs use <...> for placeholders and generics.
+    text = re.sub(r"</?(?:summary|remarks|returns?|param|typeparam|paramref|exception|example|code|c|para|"
+                  r"see|seealso|list|item|description|value|inheritdoc|include|br|hr)\b[^>]*?/?>", " ", text, flags=re.I)
     return " ".join(text.split())
 
 

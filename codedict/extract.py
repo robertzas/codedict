@@ -61,7 +61,9 @@ ROUTE_RES = [
     (re.compile(r"@(Get|Post|Put|Delete|Patch|All)\s*\(\s*[\"'`]?([^\"'`)]*)"), "verb_path"),
     (re.compile(r"@Controller\s*\(\s*[\"'`]([^\"'`]*)"), "path"),
     # Rust Rocket/Actix attributes: #[get("/x")] / #[rocket::post("/x")], raw strings too.
-    (re.compile(r"#\[\s*(?:\w+::)*(get|post|put|delete|patch|head|options|connect)\b\s*\(\s*(?:r#*)?\"([^\"]*)\""), "verb_path"),
+    (re.compile(r"#\[\s*(?:\w+::)*(get|post|put|delete|patch|head|options|trace|connect)\b\s*\(\s*(?:r#*)?\"([^\"]*)\"", re.I), "verb_path"),
+    # #[route("/x", method = "GET", method = "POST")]
+    (re.compile(r"#\[\s*(?:\w+::)*route\s*\(\s*(?:r#*)?\"([^\"]*)\"[^\]]*\)", re.I), "route_method"),
 ]
 MINIMAL_API_RE = re.compile(
     r"\.Map(Get|Post|Put|Delete|Patch|Methods)\s*\(\s*@?\"([^\"]*)\"\s*(?:,\s*([A-Za-z_][\w.]*)\s*[,)])?")
@@ -114,6 +116,14 @@ def parse_routes(decorators: list[str]) -> tuple[list[tuple[str, str]], list[str
                 if mode == "verb_path":
                     verb = m.group(1).upper()
                     verbs.append(("ANY" if verb in ("ROUTE", "API_ROUTE", "ALL") else verb, m.group(2)))
+                elif mode == "route_method":
+                    path = m.group(1)
+                    methods = list(dict.fromkeys(re.findall(
+                        r"\bmethod\s*=\s*\"(\w+)\"", m.group(0), re.I)))
+                    if methods:
+                        verbs += [(v.upper(), path) for v in methods]
+                    else:
+                        paths.append(path)
                 else:
                     paths.append(m.group(1))
     return verbs, paths
@@ -203,13 +213,16 @@ class TreeSitterExtractor:
         for c in node.children:
             if c.type in self.cfg.decorators or (c.type in self.cfg.decorator_containers and
                     all(x.type in self.cfg.decorators for x in c.named_children)) or \
-                    (self.cfg.name == "rust" and c.type == "attributes"):
-                # Rust `attributes` mixes attribute_items with doc comments: never part of the signature.
+                    (self.cfg.name == "rust" and (c.type == "attributes" or "comment" in c.type)):
+                # Rust `attributes` mixes attribute_items with doc comments: never part of the signature;
+                # a trailing comment on an attribute line is a child comment, not the declaration.
                 start = max(start, c.end_byte)
         while start < node.end_byte and self.src[start] in b" \t\r\n":
             start += 1  # attributes leave the declaration on the next line (e.g. Rust macro_rules!)
         body = (value or node).child_by_field_name("body")
-        if body is not None and body.start_byte > start:
+        if self.cfg.name == "rust" and body is not None and body.type == "ordered_field_declaration_list":
+            end = node.end_byte  # tuple struct fields are part of the declaration signature
+        elif body is not None and body.start_byte > start:
             end = body.start_byte
         elif self.cfg.name == "rust" and node.type in ("function_signature_item", "type_item"):
             end = node.end_byte  # trait signatures / type aliases have no body node; the item is all signature
@@ -297,15 +310,13 @@ class TreeSitterExtractor:
         return self._type_short_name(self._text(trecv)) if trecv is not None else ""
 
     def _in_trait_context(self, node) -> bool:
-        """Rust: inside a trait definition or a trait `impl` (members take the trait's visibility)."""
-        anc = node.parent
-        while anc is not None:
-            if anc.type == "trait_item":
-                return True
-            if anc.type == "impl_item" and anc.child_by_field_name("trait") is not None:
-                return True
-            anc = anc.parent
-        return False
+        """Rust: a direct member of a trait definition or a trait `impl` (members take the trait's visibility)."""
+        decl = node.parent
+        if decl is None or decl.type != "declaration_list" or decl.parent is None:
+            return False
+        owner = decl.parent
+        return owner.type == "trait_item" or \
+            (owner.type == "impl_item" and owner.child_by_field_name("trait") is not None)
 
     def _rust_trait_name(self, node) -> str:
         """Rust: trait named by an `impl Trait for Type` ('Worker' in `impl<T> a::Worker<T> for X`)."""
@@ -317,18 +328,29 @@ class TreeSitterExtractor:
         if node is None:
             return ""
         t = node.type
-        if t == "identifier":
+        if t in ("identifier", "self"):
             return self._text(node)
         if t == "struct_expression":
             name = node.child_by_field_name("name")
             return callee_parts(self._text(name))[0] if name is not None else ""
+        if t == "field_expression":
+            field = node.child_by_field_name("field")
+            return self._text(field).strip() if field is not None else ""
         if t in ("parenthesized_expression", "try_expression", "await_expression",
                  "unary_expression", "reference_expression"):
             child = next((c for c in node.named_children if c.type != "mutable_specifier"), None)
             return self._rust_expr_receiver(child)
         if t == "call_expression":
             fn = node.child_by_field_name("function")
-            if fn is None or fn.type not in ("identifier", "scoped_identifier"):
+            if fn is None:
+                return ""
+            if fn.type == "generic_function":  # `srv.foo::<T>()`
+                fn = next((c for c in fn.named_children if c.type != "type_arguments"), None)
+                if fn is None:
+                    return ""
+            if fn.type == "field_expression":  # chained method: assume the chain keeps the receiver type
+                return self._rust_expr_receiver(fn.child_by_field_name("value"))
+            if fn.type not in ("identifier", "scoped_identifier"):
                 return ""
             name, receiver = callee_parts(self._text(fn))
             if fn.type == "scoped_identifier" and receiver in RUST_WRAPPERS and name in ("new", "default", "from"):

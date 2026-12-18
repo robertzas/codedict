@@ -96,6 +96,10 @@ def test_class_graph_helpers_every_language():
     assert _var_types("let a: Arc<Mutex<Server>> = x;\nfn f(p: &&Server, q: *mut Worker) {}\n"
                       "let b = Arc::new(Mutex::new(Server::new()));", rx["rust"]) == {
         "a": "Server", "p": "Server", "q": "Worker", "b": "Server"}
+    assert _var_types("let a: std::sync::Arc<tokio::sync::Mutex<Server>> = x;\n"
+                      "let b = std::sync::Arc::new(Server::new());\n"
+                      "let c: std::collections::HashMap<String, Server> = y;", rx["rust"]) == {
+        "a": "Server", "b": "Server", "c": "HashMap"}
 
 
 def test_bridges(tmp_path):
@@ -188,7 +192,9 @@ def test_rust_edge_cases(tmp_path, capsys):
         "        other.start();\n"
         "        other\n"
         "    }\n"
-        "    fn handle(&self) {}\n"
+        "    pub fn chain(&self) { self.copy().start(); }\n"
+        "    pub(crate) fn crate_vis(&self) {}\n"
+        "    fn handle(&self) { fn local() {} local(); }\n"
         "}\n"
         "impl Worker for Server { fn work(&self) { self.start(); } }\n"
         "impl std::error::Error for Server {}\n"
@@ -213,7 +219,11 @@ def test_rust_edge_cases(tmp_path, capsys):
         "        .route(\"/health\", get(move || async { \"ok\".into_response() }));\n"
         "}\n"
         "#[get(r\"/raw\")]\n"
-        "fn raw() {}\n", encoding="utf-8")
+        "fn raw() {}\n"
+        "#[route(\"/both\", method = \"GET\", method = \"POST\")]\n"
+        "fn both() {}\n"
+        "#[trace(\"/trace\")]\n"
+        "fn traced() {}\n", encoding="utf-8")
     (root / "src" / "traits.rs").write_text(
         "pub enum Color { Red }\n"
         "pub trait Paint { fn paint(&self); }\n"
@@ -225,6 +235,10 @@ def test_rust_edge_cases(tmp_path, capsys):
         "macro_rules! make { () => {}; }\n"
         "#[doc = \"Function doc.\"]\n"
         "pub fn documented() {}\n"
+        "/// Uses `https://<host>` and Vec<String>.\n"
+        "#[allow(dead_code)] // trailing comment\n"
+        "pub fn placeholder() {}\n"
+        "pub struct Tuple(pub i32, String);\n"
         "pub fn closures() {\n"
         "    let cb = |x: i32| x + 1;\n"
         "    cb(1);\n"
@@ -234,21 +248,29 @@ def test_rust_edge_cases(tmp_path, capsys):
     con = connect(root)
     assert "run_chain" in callers_text(con, "Server.start")
     assert "Server.copy" in callers_text(con, "Server.start")
+    assert "Server.chain" in callers_text(con, "Server.start")
     assert "go" in callers_text(con, "Server.start")
     assert "go" in callers_text(con, "Server.work")
     assert "run_chain" in callers_text(con, "announce") and "[high]" in callers_text(con, "announce")
     assert "use_color" in callers_text(con, "Paint.paint")  # enum + empty trait impl default method
     routes = routes_text(con)
-    for route in ("/api/items/{id}", "/items", "/health", "/raw"):
+    for route in ("/api/items/{id}", "/items", "/health", "/raw", "/both", "/trace"):
         assert route in routes
     assert "GET    /items" in routes and "POST   /items" in routes
+    assert "GET    /both" in routes and "POST   /both" in routes and "TRACE  /trace" in routes
     assert "into_response" not in routes
     rows = {r["name"]: r for r in con.execute(
-        "SELECT s.name, s.kind, s.signature, s.doc, s.decorators, f.path FROM symbols s "
+        "SELECT s.name, s.private, s.kind, s.signature, s.doc, s.decorators, f.path FROM symbols s "
         "JOIN files f ON f.id = s.file_id WHERE f.lang = 'rust'")}
     assert rows["make"]["signature"] == "macro_rules! make" and "Macro doc" in rows["make"]["doc"]
     assert rows["documented"]["doc"] == "Function doc." and rows["documented"]["decorators"] is None
+    assert rows["placeholder"]["doc"] == "Uses `https://<host>` and Vec<String>."
+    assert rows["placeholder"]["signature"] == "pub fn placeholder()"
+    assert rows["Tuple"]["signature"] == "pub struct Tuple(pub i32, String)"
     assert rows["cb"]["kind"] == "function" and rows["cb"]["signature"] == "let cb = |x: i32|"
+    assert rows["handle"]["private"] == 1
+    assert rows["crate_vis"]["private"] == 0
+    assert rows["local"]["private"] == 1  # nested item inside a method is not a trait member
     assert "Server.work" in callees_text(con, "Server.copy") or "Server.start" in callees_text(con, "Server.copy")
     main(["--root", str(root), "stats"])
     assert "parse errors" not in capsys.readouterr().out
