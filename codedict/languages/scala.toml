@@ -1,0 +1,34 @@
+# Scala: classes, singleton objects, traits, functions and `new` expressions.
+name = "scala"
+grammar = "scala"
+extensions = [".scala", ".sc"]
+module_from_path = false
+
+[kinds]
+class_definition = "class"
+object_definition = "class"
+trait_definition = "interface"
+function_definition = "function"
+function_declaration = "function"
+
+[calls]
+call_expression = "function"
+instance_expression = ""
+
+[call_receivers]
+instance_expression = ""
+
+[imports]
+nodes = ["import_declaration"]
+
+[docs]
+style = "comments"
+
+[strings]
+nodes = ["string", "interpolated_string_expression"]
+
+# Parameter/variable annotations (`repo: OrderRepo`) and constructed values.
+[types]
+patterns = ['\b(?P<var>[a-z_]\w*)\s*:\s*(?P<type>[A-Z]\w*)',
+            '\b(?P<var>[a-z_]\w*)\s*=\s*new\s+(?P<type>[A-Z]\w*)',
+            '\b(?P<var>[a-z_]\w*)\s*=\s*(?P<type>[A-Z]\w*)\s*[({]']

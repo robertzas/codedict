@@ -1,0 +1,21 @@
+# Lua: functions (global, local and table-qualified), calls and comments.
+name = "lua"
+grammar = "lua"
+extensions = [".lua"]
+module_from_path = false
+
+[kinds]
+function_declaration = "function"
+
+[calls]
+function_call = "name"
+
+[docs]
+style = "comments"
+
+[strings]
+nodes = ["string"]
+
+# `local x = Foo.new()` / `Foo.build()`: link receivers to the table/module name.
+[types]
+patterns = ['\b(?P<var>[a-z_]\w*)\s*=\s*(?P<type>[A-Z]\w*)\s*[.:]']

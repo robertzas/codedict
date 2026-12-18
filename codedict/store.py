@@ -36,6 +36,7 @@ CREATE TABLE IF NOT EXISTS idents (
 CREATE TABLE IF NOT EXISTS notes (
   qualified TEXT PRIMARY KEY, note TEXT);
 CREATE INDEX IF NOT EXISTS ix_calls_file ON calls(file_id);
+CREATE INDEX IF NOT EXISTS ix_calls_name ON calls(name);
 CREATE INDEX IF NOT EXISTS ix_routes_file ON routes(file_id);
 CREATE INDEX IF NOT EXISTS ix_sql_file ON sql_refs(file_id);
 CREATE INDEX IF NOT EXISTS ix_sym_parent ON symbols(parent_id);
@@ -57,7 +58,8 @@ def connect(root: Path, create: bool = False) -> sqlite3.Connection:
     ignore = path.parent / ".gitignore"
     if not ignore.exists():  # git ignores the index by itself: no edit to the project's own .gitignore
         ignore.write_text("*\n", encoding="utf-8")
-    con = sqlite3.connect(path)
+    con = sqlite3.connect(path, timeout=30)
     con.row_factory = sqlite3.Row
+    con.execute("PRAGMA busy_timeout=30000")
     con.executescript(SCHEMA)
     return con

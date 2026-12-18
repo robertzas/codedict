@@ -1,0 +1,32 @@
+# Shell scripts: function definitions and command invocations.
+name = "bash"
+grammar = "bash"
+extensions = [".sh", ".bash", ".zsh"]
+module_from_path = false
+
+call_exclude = [
+  "echo", "printf", "read", "cd", "pwd", "export", "source", ".", "local", "declare", "typeset",
+  "readonly", "unset", "set", "shopt", "alias", "unalias", "eval", "exec", "exit", "return",
+  "shift", "test", "[", "[[", "true", "false", "if", "then", "else", "elif", "fi", "for", "in",
+  "do", "done", "while", "until", "case", "esac", "function", "trap", "wait", "kill", "sleep",
+  "git", "npm", "npx", "yarn", "pnpm", "bun", "pip", "pip3", "python", "python3", "node", "go",
+  "cargo", "dotnet", "docker", "docker-compose", "kubectl", "helm", "curl", "wget", "make", "cmake",
+  "sudo", "chmod", "chown", "mkdir", "rm", "cp", "mv", "ln", "touch", "ls", "cat", "head", "tail",
+  "grep", "sed", "awk", "find", "sort", "uniq", "wc", "xargs", "cut", "tr", "tee", "basename",
+  "dirname", "mktemp", "date", "env", "which", "command", "type", "hash", "pwd"
+]
+
+[kinds]
+function_definition = "function"
+
+[calls]
+command = "name"
+
+[call_receivers]
+command = ""
+
+[docs]
+style = "comments"
+
+[strings]
+nodes = ["string", "raw_string"]

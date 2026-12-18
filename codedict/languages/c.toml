@@ -1,0 +1,34 @@
+# C: functions and aggregate types. Names live inside declarators (`int (*f)(int)`).
+name = "c"
+grammar = "c"
+extensions = [".c", ".h"]
+module_from_path = false
+
+[kinds]
+struct_specifier = "struct"
+union_specifier = "struct"
+enum_specifier = "enum"
+type_definition = "type"
+function_definition = "function"
+
+# `typedef struct Point { ... } Point;` is one symbol, not a struct plus a type.
+[skip]
+struct_specifier = ["type_definition"]
+union_specifier = ["type_definition"]
+enum_specifier = ["type_definition"]
+
+[calls]
+call_expression = "function"
+
+[imports]
+nodes = ["preproc_include"]
+
+[docs]
+style = "comments"
+
+[strings]
+nodes = ["string_literal", "concatenated_string"]
+
+# Declared type of a variable/parameter, so `p->field` / call receivers can be typed.
+[types]
+patterns = ['\b(?P<type>[A-Z]\w*)\s*\*?\s*(?P<var>[a-z_]\w*)\s*[;=,)]']

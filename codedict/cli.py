@@ -86,16 +86,19 @@ def main(argv=None):
     if args.cmd == "index":
         summary = index_project(root, rebuild=args.rebuild)
         fresh = summary["changed"] or summary["removed"] or args.rebuild
+        ai_index = root / ".codedict" / "ai" / "INDEX.md"
+        docs_out = Path(args.docs_out) if args.docs_out else None
+        if docs_out is not None and not docs_out.is_absolute():
+            docs_out = root / docs_out
+        docs_index = (docs_out or root / ".codedict" / "docs") / "README.md"
         con = connect(root)
-        if not fresh and (root / ".codedict" / "ai" / "INDEX.md").exists():
-            args.no_ai = args.no_ai or True
-        if not fresh and (Path(args.docs_out) if args.docs_out else root / ".codedict" / "docs" / "README.md").exists():
-            args.no_docs = True
-        if not args.no_ai:
-            write_ai(con, root, args.budget)
-        if not args.no_docs:
-            write_docs(con, root, Path(args.docs_out) if args.docs_out else None, args.docs_lang)
-        con.close()
+        try:
+            if not args.no_ai and (fresh or not ai_index.exists()):
+                write_ai(con, root, args.budget)
+            if not args.no_docs and (fresh or not docs_index.exists()):
+                write_docs(con, root, docs_out, args.docs_lang)
+        finally:
+            con.close()
         print(json.dumps(summary, indent=2))
         return
     if args.cmd == "agent-snippet":

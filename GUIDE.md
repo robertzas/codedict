@@ -84,4 +84,4 @@ Copy `EVALUATION.md` to the project root and tell Claude Code: `Run EVALUATION.m
 | A search in another language finds nothing | the code uses other words: search with the code's terms or add a `codedict note` |
 | Odd index | `codedict index . --rebuild` (your notes are kept) |
 | An unwanted file got indexed | add its pattern to `.codedictignore` at the root |
-| New language | copy a `.toml` from `codedict/languages/` to the project's `.codedict/languages/` |
+| New language | copy a `.toml` from `codedict/languages/` to the project's `.codedict/languages/`; see [LANGUAGES.md](LANGUAGES.md) |

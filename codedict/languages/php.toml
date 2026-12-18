@@ -1,0 +1,51 @@
+# PHP: namespaces, classes/interfaces/traits/enums, methods and function calls.
+name = "php"
+grammar = "php"
+extensions = [".php", ".phtml"]
+module_from_path = false
+
+receiver_sigils = ["$"]
+
+[kinds]
+namespace_definition = "namespace"
+class_declaration = "class"
+interface_declaration = "interface"
+trait_declaration = "interface"
+enum_declaration = "enum"
+function_definition = "function"
+method_declaration = "method"
+
+[calls]
+function_call_expression = "function"
+member_call_expression = "name"
+nullsafe_member_call_expression = "name"
+scoped_call_expression = "name"
+object_creation_expression = ""
+
+[call_receivers]
+function_call_expression = ""
+member_call_expression = "object"
+nullsafe_member_call_expression = "object"
+scoped_call_expression = "scope"
+object_creation_expression = ""
+
+[imports]
+nodes = ["namespace_use_declaration"]
+
+[decorators]
+nodes = ["attribute_list"]
+
+[docs]
+style = "comments"
+
+[strings]
+nodes = ["string", "encapsed_string", "heredoc", "nowdoc"]
+
+# PHP magic methods (`__construct`, `__toString`...) are public API, not private helpers.
+[private]
+magic_prefixes = ["__"]
+
+# Typed property/parameter (`private OrderRepo $repo`, `Order $order`) and `new OrderRepo()`.
+[types]
+patterns = ['\b(?P<type>[A-Z]\w*)\s+\$(?P<var>\w+)',
+            '\$(?P<var>\w+)\s*=\s*new\s+(?P<type>[A-Z]\w*)']

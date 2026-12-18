@@ -1,0 +1,35 @@
+# Kotlin: classes, objects, functions and call suffixes.
+name = "kotlin"
+grammar = "kotlin"
+extensions = [".kt", ".kts"]
+module_from_path = false
+
+[kinds]
+class_declaration = "class"
+object_declaration = "class"
+function_declaration = "function"
+
+[signature]
+body_nodes = ["class_body", "function_body"]
+
+[calls]
+call_expression = ""
+
+[imports]
+nodes = ["import_header"]
+
+[decorators]
+nodes = ["annotation"]
+containers = ["modifiers"]
+
+[docs]
+style = "comments"
+
+[strings]
+nodes = ["string_literal", "character_literal"]
+
+# Constructor parameters (`private val repo: OrderRepo`) and `val x = OrderService(...)`.
+[types]
+patterns = ['\b(?P<var>[a-z_]\w*)\s*:\s*(?P<type>[A-Z]\w*)',
+            '\b(?P<var>[a-z_]\w*)\s*=\s*(?P<type>[A-Z]\w*)\s*[({]',
+            '\b(?P<var>[a-z_]\w*)\s*=\s*(?P<type>[A-Z]\w*)\.']

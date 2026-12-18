@@ -8,8 +8,10 @@ from .query import is_test_path
 from .text import split_identifier
 
 FAMILY = {"python": "py", "csharp": "net", "razor": "net", "javascript": "js", "typescript": "js",
-          "tsx": "js", "java": "jvm", "go": "go", "rust": "rs", "sql": "sql"}
-SELF_LIKE = ("self", "this", "base", "super", "cls")
+          "tsx": "js", "java": "jvm", "kotlin": "jvm", "scala": "jvm", "go": "go", "rust": "rs",
+          "c": "cc", "cpp": "cc", "php": "php", "ruby": "rb", "swift": "swift", "bash": "sh",
+          "lua": "lua", "dart": "dart", "sql": "sql"}
+SELF_LIKE = ("self", "this", "base", "super", "cls", "parent")
 CALLABLE_KINDS = {"function", "method", "constructor", "class", "struct", "record", "interface",
                   "type", "enum", "procedure", "view", "table", "macro"}
 AMBIGUOUS_LIMIT = 25
@@ -25,25 +27,45 @@ COMMON_NAMES = {
 
 
 CLASS_KINDS = {"class", "struct", "record", "interface", "enum"}
-TYPED = {"net", "jvm", "py", "js", "go", "rs"}  # families with classes/structs and typed receivers
-IMPLICIT_THIS = {"net", "jvm"}  # a bare `Foo()` may call an own method only in C#/Java
+TYPED = {"net", "jvm", "py", "js", "go", "rs", "cc", "php", "rb", "swift", "dart"}  # families with classes/structs and typed receivers
+IMPLICIT_THIS = {"net", "jvm", "cc", "php", "rb", "swift", "dart"}  # a bare `Foo()` may call an own method
 
 
 def _dir(path: str) -> str:
     return path.rsplit("/", 1)[0] if "/" in path else ""
 
 
+def _split_qualified(name: str) -> list[str]:
+    return [p for p in re.split(r"::|\.|\\", name) if p]
+
+
 def _bases(signature: str) -> list[str]:
     """'class A : B<T>, IFoo' / 'class A extends B implements C' / 'class A(B, C):' -> base names."""
-    sig = re.sub(r"<[^<>]*>", "", signature or "")
-    py = re.match(r"\s*class\s+\w+\s*\((.*)\)\s*:?\s*$", sig)
+    sig = signature or ""
+    for _ in range(3):
+        sig = re.sub(r"<[^<>]*>", "", sig)
+    py = re.match(r"\s*class\s+\w+\s*\(([^()]*)\)\s*:?\s*$", sig)
     if py:
-        return [n.strip().split(".")[-1] for n in py.group(1).split(",") if n.strip() and "=" not in n]
-    m = re.search(r"(?::|\bextends\b)\s*(.+?)(?:\bwhere\b|\{|$)", sig)
+        group = py.group(1)
+        if ":" in group or re.search(r"\b(?:private|public|protected|internal|val|var)\b", group):
+            return []  # Kotlin/Scala constructor parameter list, not Python bases
+        return [n.strip().split(".")[-1] for n in group.split(",") if n.strip() and "=" not in n]
+    m = re.search(r"\bclass\s+\w+\s*<\s*([\w:.\\]+)", sig)  # Ruby `class Order < Base`
+    if m:
+        return [_split_qualified(m.group(1))[-1]]
+    # Constructor parameter lists contain `x: Type`: strip simple `(...)` before looking for `:`/extends.
+    cleaned = re.sub(r"\([^()]*\)", " ", sig)
+    m = re.search(r"(?::|\bextends\b)\s*(.+?)(?:\bwhere\b|\{|$)", cleaned)
     if not m:
         return []
-    names = re.split(r",|\+|\bimplements\b", m.group(1))  # '+' separates Rust trait supertraits
-    return [re.split(r"::|\.", n.strip())[-1] for n in names if n.strip()]  # std::fmt::Debug -> Debug
+    names = re.split(r",|\+|\bimplements\b|\bwith\b", m.group(1))  # '+' separates Rust trait supertraits
+    out = []
+    for n in names:
+        n = re.sub(r"^(?:(?:public|protected|private|virtual|final|abstract|static)\s+)+", "", n.strip(), flags=re.I)
+        n = _split_qualified(n.strip(" ()"))[-1] if n.strip(" ()") else ""
+        if n:
+            out.append(n)
+    return out
 
 
 def _var_types(text: str, patterns) -> dict[str, str]:
@@ -88,7 +110,7 @@ def resolve_calls(con, root=None) -> dict:
             hints.add(syms[anc]["name"].split(".")[-1])
             if syms[anc]["kind"] == "namespace":
                 hints.add(syms[anc]["name"])
-                hints.update(syms[anc]["name"].split("."))
+                hints.update(_split_qualified(syms[anc]["name"]))
             anc = syms[anc]["parent_id"]
         return {h for h in hints if h}
 

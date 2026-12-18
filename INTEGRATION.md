@@ -124,10 +124,13 @@ context = search_text(connect(root), "where is the discount calculated?", root=r
 
 ## 5. Languages
 
-Python, JavaScript, TypeScript/TSX, C#, Java, Go, Rust, SQL and Razor work out of the box. For another language, copy a `.toml` from `codedict/languages/` to the project's `.codedict/languages/` and adjust:
+C, C++, C#, Java, Kotlin, Scala, Go, Rust, Python, JavaScript, TypeScript/TSX, PHP, Ruby, Swift, Dart, Lua and
+Bash/Shell work out of the box, plus SQL and Razor. See [LANGUAGES.md](LANGUAGES.md) for extensions and every config
+option. For another language, copy a `.toml` from `codedict/languages/` to the project's `.codedict/languages/` and
+adjust:
 
 - `[kinds]`: which grammar nodes are classes, functions and methods. Grammars come from `tree-sitter-language-pack`, which has more than 160 languages.
-- `[calls]`: which node is a call.
+- `[calls]`: which node is a call, and `[call_receivers]` if the grammar separates the receiver field.
 - `[types]`: how the language declares a variable's type, for example `repo: OrderRepo`. This links `repo.save()` to the right class.
 - `[methods]`: only when methods live outside the type, as in Go (`func (c *Command) Run()`) or Rust (`impl Server { fn start(&self) }`).
 

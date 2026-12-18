@@ -1,4 +1,5 @@
 """Developer-facing documentation (Markdown + Mermaid), generated from the same index."""
+import os
 from collections import defaultdict
 from pathlib import Path
 
@@ -19,6 +20,13 @@ LABELS = {
 }
 
 
+def _rel(target: Path, start: Path) -> str:
+    try:
+        return Path(os.path.relpath(target, start)).as_posix()
+    except ValueError:  # different Windows drive: fall back to an absolute POSIX-style link
+        return target.as_posix()
+
+
 def _esc(s: str) -> str:
     return (s or "").replace("|", "\\|").replace("\n", " ")
 
@@ -33,8 +41,8 @@ def write_docs(con, root: Path, out_dir: Path | None = None, lang: str = "en") -
     (out / "modules").mkdir(parents=True, exist_ok=True)
     for old in (out / "modules").glob("*.md"):
         old.unlink()
-    to_root = Path(*([".."] * len((out / "modules").resolve().relative_to(root.resolve()).parts))).as_posix()
-    to_root_idx = Path(*([".."] * len(out.resolve().relative_to(root.resolve()).parts))).as_posix()
+    to_root = _rel(root.resolve(), (out / "modules").resolve())
+    to_root_idx = _rel(root.resolve(), out.resolve())
     modules = group_modules(con)
     meta = dict(con.execute("SELECT key, value FROM meta").fetchall())
 

@@ -16,16 +16,20 @@ ABBR = {"namespace": "ns", "class": "cls", "interface": "ifc", "struct": "struct
 MAP_HIDDEN = {"property"}
 ENTRY_FILES = {"main.py", "__main__.py", "app.py", "manage.py", "wsgi.py", "asgi.py", "program.cs",
                "startup.cs", "main.go", "index.ts", "index.js", "server.ts", "server.js", "main.ts",
-               "app.ts", "app.js", "main.java", "application.java", "main.rs", "lib.rs", "build.rs"}
+               "app.ts", "app.js", "main.java", "application.java", "main.rs", "lib.rs", "build.rs",
+               "main.c", "main.cc", "main.cpp", "index.php", "artisan", "index.rb", "app.rb",
+               "main.kt", "application.kt", "main.swift", "app.swift", "main.scala", "application.scala",
+               "init.lua", "main.lua", "main.dart", "main.sh", "docker-entrypoint.sh"}
 
 
 TEST_RE = re.compile(
     r"(^|/)(tests?|specs?|__tests__|testing|e2e)(/|$)|(^|/)test_[^/]*$|_tests?\.\w+$|\.(spec|test)\.\w+$"
     r"|[.\-_](unit|integration|functional)?tests?(/|$)|(^|/)(?:tests?|testing)\.\w+$", re.I)
+TEST_CLASS_RE = re.compile(r"(^|/)[A-Z]\w*(?:Test|Tests|Spec)\.\w+$")
 
 
 def is_test_path(path: str) -> bool:
-    return bool(TEST_RE.search(path))
+    return bool(TEST_RE.search(path) or TEST_CLASS_RE.search(path))
 
 
 # ---------------------------------------------------------------- modules
@@ -33,21 +37,23 @@ def group_modules(con, max_modules: int = 5000, max_symbols: int = 400) -> dict[
     """Adaptive grouping: split the biggest directory until groups are small or the cap is hit."""
     counts = {r["path"]: r["n"] for r in con.execute(
         "SELECT f.path, COUNT(s.id) n FROM files f LEFT JOIN symbols s ON s.file_id = f.id GROUP BY f.id")}
+    by_dir = defaultdict(list)
+    for p in counts:
+        by_dir[p.rsplit("/", 1)[0] if "/" in p else ""].append(p)
 
     def files_under(prefix, recursive):
-        out = []
-        for p in counts:
-            d = p.rsplit("/", 1)[0] if "/" in p else ""
-            if recursive and (prefix == "" or p.startswith(prefix + "/")):
-                out.append(p)
-            elif not recursive and d == prefix:
-                out.append(p)
-        return out
+        if not recursive:
+            return list(by_dir.get(prefix, ()))
+        if prefix == "":
+            return list(counts)
+        pre = prefix + "/"
+        return [p for p in counts if p.startswith(pre)]
 
-    groups = {("", True): list(counts)}
+    # key -> (files, total symbol count)
+    groups = {("", True): (list(counts), sum(counts.values()))}
     frozen = set()
     while len(groups) < max_modules:
-        cand = [(sum(counts[f] for f in fs), k) for k, fs in groups.items() if k[1] and k not in frozen]
+        cand = [(size, k) for k, (_, size) in groups.items() if k[1] and k not in frozen]
         if not cand:
             break
         size, key = max(cand)
@@ -55,19 +61,20 @@ def group_modules(con, max_modules: int = 5000, max_symbols: int = 400) -> dict[
             break
         prefix = key[0]
         depth = 0 if prefix == "" else prefix.count("/") + 1
-        subs = sorted({f.split("/")[depth] for f in groups[key] if f.count("/") > depth})
+        subs = sorted({f.split("/")[depth] for f in groups[key][0] if f.count("/") > depth})
         if not subs:
             frozen.add(key)
             continue
         del groups[key]
         direct = files_under(prefix, False)
         if direct:
-            groups[(prefix, False)] = direct
+            groups[(prefix, False)] = (direct, sum(counts[f] for f in direct))
         for s in subs:
             sp = f"{prefix}/{s}" if prefix else s
-            groups[(sp, True)] = files_under(sp, True)
+            sub_files = files_under(sp, True)
+            groups[(sp, True)] = (sub_files, sum(counts[f] for f in sub_files))
     result = {}
-    for (prefix, recursive), fs in sorted(groups.items()):
+    for (prefix, recursive), (fs, _) in sorted(groups.items()):
         if recursive:
             label = prefix + "/" if prefix else "./"
         else:
@@ -91,8 +98,10 @@ def find_symbols(con, name: str, limit: int = 20):
         return list(con.execute(_SYM_SQL + " WHERE s.id = ?", (int(name[1:]),)))
     rows = list(con.execute(_SYM_SQL + " WHERE s.qualified = ? ORDER BY s.rank DESC LIMIT ?", (name, limit)))
     if not rows:
-        rows = list(con.execute(_SYM_SQL + " WHERE s.name = ? OR s.qualified LIKE ? ORDER BY s.rank DESC LIMIT ?",
-                                (name, "%." + name, limit)))
+        escaped = name.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        rows = list(con.execute(
+            _SYM_SQL + " WHERE s.name = ? OR s.qualified LIKE ? ESCAPE '\\' ORDER BY s.rank DESC LIMIT ?",
+            (name, "%." + escaped, limit)))
     return rows
 
 
@@ -136,12 +145,13 @@ def _query_words(query: str) -> list[str]:
     words = []
     for w in re.findall(r"[\w]+", strip_accents(query)):
         words += [w.lower()] + split_identifier(w)
-    words = [re.sub(r"[^a-z0-9_]", "", w) for w in dict.fromkeys(words)]
+    words = [re.sub(r"[^\w]", "", w) for w in dict.fromkeys(words)]
     return [w for w in words if len(w) > 1 and w not in QUERY_STOPWORDS]
 
 
 # Portuguese nouns made from verbs: questions say 'exclusão'/'geração', code says excluir/gerar.
 PT_NOUN = ("coes", "soes", "cao", "sao", "mentos", "mento")
+PT_VERB = ("ar", "er", "ir")  # salvar -> salv, remover -> remov, excluir -> exclu
 ALWAYS_EXTRA = ("ed", "ing") + PT_NOUN  # endings that are never a plain word: the stem is always an extra term
 
 
@@ -149,6 +159,9 @@ def _stem(w: str) -> str | None:
     """'parsed' -> 'pars', 'running' -> 'run', 'sends' -> 'send', 'exclusao' -> 'exclu'. None when unchanged."""
     # ponytail: suffix strip, not a real stemmer; covers the forms questions use most
     for suf in PT_NOUN:
+        if w.endswith(suf) and len(w) - len(suf) >= 4:
+            return w[:-len(suf)]
+    for suf in PT_VERB:
         if w.endswith(suf) and len(w) - len(suf) >= 4:
             return w[:-len(suf)]
     for suf in ("ing", "ed", "es", "s"):
@@ -209,7 +222,7 @@ def _group_sites(sites, max_files: int) -> str:
     return ", ".join(parts[:max_files]) + more
 
 
-def _brief(con, r, max_sites: int = 8, root=None, words=None) -> list[str]:
+def _brief(con, r, max_sites: int = 8, root=None, words=None, cache=None) -> list[str]:
     """Signature + call sites, so the top hit answers 'where and who calls it' without another tool call."""
     out = []
     if r["signature"]:
@@ -236,7 +249,7 @@ def _brief(con, r, max_sites: int = 8, root=None, words=None) -> list[str]:
         out.append("    called at: none found")
     out += [f"    caller chain: {c}" for c in _caller_chains(con, r["id"])]
     if root is not None:
-        out += _calls_line(con, root, r)
+        out += _calls_line(con, root, r, cache=cache)
     out += [f"    call chain: {c}" for c in _callee_chains(con, r, words or [])]
     return out
 
@@ -293,24 +306,36 @@ def _caller_chains(con, sid: int, depth: int = 3, width: int = 3, max_lines: int
     return chains
 
 
-def _calls_line(con, root, r, limit: int = 8) -> list[str]:
+def _calls_line(con, root, r, limit: int = 8, cache=None) -> list[str]:
     """What the symbol calls, plus `npm run X` bridges (e.g. C# app -> TypeScript script) found in that code."""
     parts = []
     for d in con.execute(
             "SELECT DISTINCT d.id, d.qualified, d.start_line, d.end_line, f.path FROM calls c "
             "JOIN symbols d ON d.id = c.dst_id JOIN files f ON f.id = d.file_id WHERE c.src_id = ? LIMIT ?",
             (r["id"], limit)):
-        bridge = _bridges(root, _code_text(root, d))
+        bridge = _bridges(root, _code_text(root, d, cache))
         parts.append(f"{_short(d['qualified'])} ({d['path']}:{d['start_line']})" + (f" -> {bridge}" if bridge else ""))
-    own = _bridges(root, _code_text(root, r))
+    own = _bridges(root, _code_text(root, r, cache))
     out = [f"    calls: {', '.join(parts)}"] if parts else []
     return out + ([f"    runs: {own}"] if own else [])
 
 
-def _code_text(root, r) -> str:
+def _file_lines(root, path: str, cache=None) -> list[str]:
+    key = (str(root), path)
+    if cache is not None and key in cache:
+        return cache[key]
     try:
-        lines = (root / r["path"]).read_text(encoding="utf-8", errors="replace").splitlines()
+        lines = (root / path).read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError:
+        lines = []
+    if cache is not None:
+        cache[key] = lines
+    return lines
+
+
+def _code_text(root, r, cache=None) -> str:
+    lines = _file_lines(root, r["path"], cache)
+    if not lines:
         return ""
     body = lines[r["start_line"] - 1:r["end_line"]]
     return "\n".join(l for l in body if not l.lstrip().startswith(("//", "#", "*", "/*", "///")))  # code, not comments
@@ -469,17 +494,31 @@ def _cargo_hit(root, seg, manifests):
     return hit or None
 
 
+def _npm_scripts(root):
+    manifest = root / "package.json"
+    try:
+        mtime = manifest.stat().st_mtime_ns
+    except OSError:
+        mtime = None
+    cached = _npm_cache.get(root)
+    if cached is not None and cached[0] == mtime:
+        return cached[1]
+    try:
+        scripts = json.loads(manifest.read_text(encoding="utf-8")).get("scripts", {})
+        if not isinstance(scripts, dict):
+            scripts = {}
+    except (OSError, ValueError):
+        scripts = {}
+    _npm_cache[root] = (mtime, scripts)
+    return scripts
+
+
 def _bridges(root, code: str) -> str:
     """'npm run report -- x' -> 'npm run report = scripts/report.ts'; also `python -m`, `go run`, `dotnet run`,
     `cargo run`, `node x.js`. Only targets that exist in the project are listed."""
     # ponytail: no Makefile/justfile targets yet; add a runner row when a project needs one
-    if root not in _npm_cache:
-        try:
-            _npm_cache[root] = json.loads((root / "package.json").read_text(encoding="utf-8")).get("scripts", {})
-        except (OSError, ValueError):
-            _npm_cache[root] = {}
     found = []
-    for name, cmd in _npm_cache[root].items():
+    for name, cmd in _npm_scripts(root).items():
         if re.search(rf"(?:npm|pnpm|yarn|bun) run (?:--[\w-]+ )*{re.escape(name)}\b|\"{re.escape(name)} --", code):
             target = re.search(r"[\w./-]+\.(?:ts|js|mjs|py)\b", cmd)
             found.append(f"npm run {name} = {target.group(0) if target else cmd}")
@@ -528,16 +567,17 @@ def _search_text(con, query, limit, detail, root, code_lines) -> str:
     if not rows:
         return f"No symbols match '{query}'. Try other words, a module map, or grep."
     out = []
+    cache = {}
     words = [w for w in _terms(con, _query_words(query)) if len(w) >= 4]
     for i, r in enumerate(rows):
         out.append(f"#{r['id']} {sym_line(r)}")
         if i < detail:
-            out += _brief(con, r, root=root, words=words)
+            out += _brief(con, r, root=root, words=words, cache=cache)
         # Code of the best hit: saves the follow-up `show` turn, which costs far more than these lines.
         if i < detail and root is not None and r["kind"] not in ("namespace", "class", "interface", "struct", "record"):
-            code = _source(root, r, code_lines if i == 0 else 40, f"codedict show {r['qualified']}")
+            code = _source(root, r, code_lines if i == 0 else 40, f"codedict show {r['qualified']}", cache)
             out += ["    " + l for l in code]
-            out += _used_constants(root, r, "\n".join(code))
+            out += _used_constants(root, r, "\n".join(code), cache=cache)
     return "\n".join(out)
 
 
@@ -547,11 +587,10 @@ _CONST_DECL = (r"^\s*(?:(?:public|private|internal|protected|pub(?:\([^)]*\))?|s
                r"[\w<>\[\],.? ]*?\b{0}\s*[:=]|^{0}\s*(?::[^=]*)?=(?!=)")
 
 
-def _used_constants(root, r, body: str, limit: int = 5) -> list[str]:
+def _used_constants(root, r, body: str, limit: int = 5, cache=None) -> list[str]:
     """Declarations of same-file constants/static fields the code uses (e.g. the cache folder), one line each."""
-    try:
-        lines = (root / r["path"]).read_text(encoding="utf-8", errors="replace").splitlines()
-    except OSError:
+    lines = _file_lines(root, r["path"], cache)
+    if not lines:
         return []
     out = []
     for name in dict.fromkeys(re.findall(r"\b([A-Z]\w{2,})\b", body)):
@@ -648,10 +687,9 @@ def show_text(con, root, name: str, source: bool = True, max_lines: int = 200) -
     return "\n".join(out)
 
 
-def _source(root, r, max_lines: int, more_hint: str) -> list[str]:
-    try:
-        lines = (root / r["path"]).read_text(encoding="utf-8", errors="replace").splitlines()
-    except OSError:
+def _source(root, r, max_lines: int, more_hint: str, cache=None) -> list[str]:
+    lines = _file_lines(root, r["path"], cache)
+    if not lines:
         return []
     a, b = r["start_line"], min(r["end_line"], r["start_line"] + max_lines - 1)
     out = ["```"] + [f"{i:>5} {lines[i - 1]}" for i in range(a, b + 1) if i - 1 < len(lines)]
@@ -660,12 +698,16 @@ def _source(root, r, max_lines: int, more_hint: str) -> list[str]:
     return out + ["```"]
 
 
+def _like_filter(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
 def routes_text(con, flt: str = "", limit: int = 200) -> str:
     out = []
     for r in con.execute(
             "SELECT r.method, r.path AS route, r.handler, f.path, s.qualified, s.start_line FROM routes r JOIN files f ON f.id = r.file_id "
-            "LEFT JOIN symbols s ON s.id = r.symbol_id WHERE r.path LIKE ? ORDER BY r.path LIMIT ?",
-            (f"%{flt}%", limit)):
+            "LEFT JOIN symbols s ON s.id = r.symbol_id WHERE r.path LIKE ? ESCAPE '\\' ORDER BY r.path LIMIT ?",
+            (f"%{_like_filter(flt)}%", limit)):
         target = f"`{r['qualified']}` {r['path']}:{r['start_line']}" if r["qualified"] else r["path"]
         h = f" handler `{r['handler']}`" if r["handler"] else ""
         out.append(f"{r['method']:6} {r['route']}  → {target}{h}")
@@ -676,7 +718,8 @@ def tables_text(con, flt: str = "", limit: int = 100) -> str:
     usage = defaultdict(lambda: defaultdict(set))
     for r in con.execute(
             "SELECT q.table_name, q.op, COALESCE(s.qualified, f.path) who FROM sql_refs q JOIN files f ON f.id = q.file_id "
-            "LEFT JOIN symbols s ON s.id = q.symbol_id WHERE q.table_name LIKE ?", (f"%{flt}%",)):
+            "LEFT JOIN symbols s ON s.id = q.symbol_id WHERE q.table_name LIKE ? ESCAPE '\\'",
+            (f"%{_like_filter(flt)}%",)):
         usage[r["table_name"]][r["op"]].add(r["who"])
     if not usage:
         return "No SQL table references found."

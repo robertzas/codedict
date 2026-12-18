@@ -80,10 +80,10 @@ def overview(con, budget_tokens: int = 3000, modules=None, summaries=None) -> st
     meta = dict(con.execute("SELECT key, value FROM meta").fetchall())
     nfiles = con.execute("SELECT COUNT(*) FROM files").fetchone()[0]
     nsyms = con.execute("SELECT COUNT(*) FROM symbols").fetchone()[0]
-    langs = Counter(dict(con.execute("SELECT lang, COUNT(*) FROM files GROUP BY lang").fetchall()))
+    langs = Counter(r[0] for r in con.execute("SELECT lang FROM files"))
     out = [f"# Code dictionary: {meta.get('root', '?')}",
            f"Indexed {meta.get('indexed_at', '?')} · {nfiles} files · {nsyms} symbols · "
-           + ", ".join(f"{l} {n}" for l, n in langs.most_common(8)),
+           + ", ".join(f"{l} {n}" for l, n in langs.most_common(10)),
            USAGE, "", "## Modules"]
     out += module_lines(summaries, int(budget_tokens * 0.45))
     entries = [r["path"] for r in con.execute("SELECT path FROM files")
@@ -149,6 +149,7 @@ def module_map(con, label: str, full: bool = False, modules=None) -> str:
         lang, nlines = langs.get(path, ("?", 0))
         out.append(f"## {path} ({lang}, {nlines} lines)")
         shown = {}
+        parent_by_id = {r["id"]: r["parent_id"] for r in syms}
         for r in sorted(syms, key=lambda r: r["start_line"]):
             if r["kind"] == "namespace" or (not full and r["kind"] in MAP_HIDDEN):
                 continue
@@ -157,7 +158,7 @@ def module_map(con, label: str, full: bool = False, modules=None) -> str:
                 if anc in shown:
                     depth = shown[anc] + 1
                     break
-                anc = next((x["parent_id"] for x in syms if x["id"] == anc), None)
+                anc = parent_by_id.get(anc)
             shown[r["id"]] = depth
             label_txt = r["signature"] if r["kind"] in ("function", "method", "constructor") else r["name"]
             line = f"{'  ' * depth}- {ABBR.get(r['kind'], r['kind'])} {label_txt} L{r['start_line']}-{r['end_line']}"

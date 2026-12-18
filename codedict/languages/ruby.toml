@@ -1,0 +1,31 @@
+# Ruby: classes, modules, methods and receiver calls.
+name = "ruby"
+grammar = "ruby"
+extensions = [".rb", ".rake", ".gemspec"]
+module_from_path = false
+
+[kinds]
+class = "class"
+module = "class"
+method = "method"
+singleton_method = "method"
+
+[calls]
+call = "method"
+
+[call_receivers]
+call = "receiver"
+
+[signature]
+comment = "#"
+
+[docs]
+style = "comments"
+
+[strings]
+nodes = ["string"]
+
+# Common Ruby idioms that make a receiver's type explicit: `repo = OrderRepo.new` and RBS-like params.
+[types]
+patterns = ['(?<![A-Za-z0-9_])@?(?P<var>[a-z_]\w*)\s*=\s*(?P<type>[A-Z]\w*)\.new\b',
+            '\(\s*(?P<var>[a-z_]\w*)\s*:\s*(?P<type>[A-Z]\w*)\s*[,)]']

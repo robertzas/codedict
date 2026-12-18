@@ -1,0 +1,34 @@
+# Dart/Flutter: signatures and bodies are sibling nodes; calls are flat selector chains.
+name = "dart"
+grammar = "dart"
+extensions = [".dart"]
+module_from_path = false
+
+[kinds]
+class_definition = "class"
+mixin_declaration = "class"
+enum_declaration = "enum"
+function_signature = "function"
+
+# `method_signature` wraps `function_signature`; the body follows the wrapper.
+[siblings]
+body = "function_body"
+wrappers = ["method_signature"]
+
+[calls]
+new_expression = ""
+
+[imports]
+nodes = ["import_or_export"]
+
+[docs]
+style = "comments"
+
+[strings]
+nodes = ["string_literal"]
+
+# Typed fields/parameters `OrderRepo repo`, `final OrderRepo repo;` and constructed values.
+[types]
+patterns = ['\b(?P<type>[A-Z]\w*)\s*\??\s+(?P<var>[a-z_]\w*)\s*[;=,)]',
+            '\b(?P<var>[a-z_]\w*)\s*=\s*(?P<type>[A-Z]\w*)\s*[({]',
+            '\b(?P<var>[a-z_]\w*)\s*=\s*new\s+(?P<type>[A-Z]\w*)']

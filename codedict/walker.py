@@ -26,14 +26,31 @@ def _git_files(root: Path) -> list[str] | None:
     return [p for p in out.decode("utf-8", "replace").split("\0") if p]
 
 
+def _default_ignored(parts: list[str]) -> bool:
+    """True when a path component or a multi-segment sequence (e.g. `wwwroot/lib`) is ignored."""
+    if any(p in DEFAULT_IGNORE_DIRS for p in parts):
+        return True
+    multi = [d for d in DEFAULT_IGNORE_DIRS if "/" in d]
+    if not multi:
+        return False
+    for i in range(len(parts)):
+        for d in multi:
+            segs = d.split("/")
+            if parts[i:i + len(segs)] == segs:
+                return True
+    return False
+
+
 def _walk_files(root: Path) -> list[str]:
     files = []
     for dirpath, dirnames, filenames in os.walk(root):
         rel_dir = os.path.relpath(dirpath, root).replace("\\", "/")
-        dirnames[:] = [
-            d for d in dirnames
-            if d not in DEFAULT_IGNORE_DIRS and f"{rel_dir}/{d}".lstrip("./") not in DEFAULT_IGNORE_DIRS
-        ]
+        kept = []
+        for d in dirnames:
+            rel = d if rel_dir == "." else f"{rel_dir}/{d}"
+            if not _default_ignored(rel.lstrip("./").split("/")):
+                kept.append(d)
+        dirnames[:] = kept
         for fn in filenames:
             files.append(f"{rel_dir}/{fn}".lstrip("./") if rel_dir != "." else fn)
     return files
@@ -48,7 +65,7 @@ def list_files(root: Path, wanted_exts: set[str]) -> list[str]:
     for rel in candidates:
         rel = rel.replace("\\", "/")
         parts = rel.split("/")
-        if any(p in DEFAULT_IGNORE_DIRS for p in parts[:-1]):
+        if _default_ignored(parts[:-1]):
             continue
         name = parts[-1]
         if any(fnmatch.fnmatch(name, pat) or fnmatch.fnmatch(rel, pat) for pat in patterns):

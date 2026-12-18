@@ -1,0 +1,41 @@
+# C++: classes, namespaces, out-of-line methods and `new`.
+name = "cpp"
+grammar = "cpp"
+extensions = [".cpp", ".cc", ".cxx", ".c++", ".hpp", ".hh", ".hxx", ".ipp", ".tpp", ".inl"]
+module_from_path = false
+
+[kinds]
+namespace_definition = "namespace"
+class_specifier = "class"
+struct_specifier = "struct"
+union_specifier = "struct"
+enum_specifier = "enum"
+type_definition = "type"
+function_definition = "function"
+
+# `typedef struct Point { ... } Point;` is one symbol, not a struct plus a type.
+[skip]
+struct_specifier = ["type_definition"]
+union_specifier = ["type_definition"]
+enum_specifier = ["type_definition"]
+class_specifier = ["type_definition"]
+
+[calls]
+call_expression = "function"
+new_expression = "type"
+
+[imports]
+nodes = ["preproc_include"]
+
+[docs]
+style = "comments"
+
+[strings]
+nodes = ["string_literal", "raw_string_literal", "concatenated_string"]
+
+# Declared type of a variable/parameter or constructed with `new`, so `s.area()` links to Shape.
+[types]
+patterns = ['\b(?P<type>[A-Z]\w*)(?:<[^;=(){}]*>)?\s*[*&]?\s*(?P<var>[a-z_]\w*)\s*[;=,)]',
+            '\bauto\s+(?P<var>[a-z_]\w*)\s*=\s*(?P<type>[A-Z]\w*)',
+            '\b(?P<var>[a-z_]\w*)\s*=\s*new\s+(?P<type>[A-Z]\w*)',
+            '\b(?P<var>[a-z_]\w*)\s*=\s*(?P<type>[A-Z]\w*)\s*[({]']

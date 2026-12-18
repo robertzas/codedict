@@ -1,0 +1,37 @@
+# Swift: classes/structs/enums/extensions, protocols, functions and `init`.
+name = "swift"
+grammar = "swift"
+extensions = [".swift"]
+module_from_path = false
+
+[kinds]
+class_declaration = "class"
+protocol_declaration = "interface"
+protocol_function_declaration = "method"
+function_declaration = "function"
+init_declaration = "constructor"
+
+[names]
+defaults = { init_declaration = "init" }
+
+[calls]
+call_expression = ""
+
+[imports]
+nodes = ["import_declaration"]
+
+[decorators]
+nodes = ["attribute"]
+containers = ["modifiers"]
+
+[docs]
+style = "comments"
+
+[strings]
+nodes = ["line_string_literal", "multi_line_string_literal", "string_literal"]
+
+# Property/parameter annotations (`let repo: OrderRepo`, `repo: OrderRepo`) and constructed values.
+[types]
+patterns = ['\b(?P<var>[a-z_]\w*)\s*:\s*(?P<type>[A-Z]\w*)',
+            '\b(?P<var>[a-z_]\w*)\s*=\s*(?P<type>[A-Z]\w*)\s*[({]',
+            '\b(?P<var>[a-z_]\w*)\s*=\s*(?P<type>[A-Z]\w*)\.']
